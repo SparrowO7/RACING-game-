@@ -10,7 +10,8 @@ import * as THREE from 'three';
 import { World } from './world.js';
 import { Track } from './track.js';
 import { Car } from './car.js';
-import { ChaseCamera } from './camera.js';
+import { ChaseCamera, CAMERA_MODES } from './camera.js';
+import { FullscreenControl } from './fullscreen.js';
 import { Input, HumanController, SCHEMES } from './input.js';
 import { AIController } from './ai.js';
 import { stepVehicle, resolveCarCollisions } from './physics.js';
@@ -80,6 +81,13 @@ export class Game {
     this.p2Style = { paint: P2_COLOR, accent: 0xffffff, wheels: 'mesh', glow: 0x3fa9ff };
 
     this.paused = false;
+    this.inMainMenu = false;
+    this.portraitBlocked = false;
+    this.cameraMode = 'far';
+    try {
+      const saved = sessionStorage.getItem('nsr-camera-mode');
+      if (CAMERA_MODES.some(m => m.id === saved)) this.cameraMode = saved;
+    } catch { /* Storage can be unavailable in private/embedded contexts. */ }
     this._finishShown = false;
     this._lastCount = 99;
     this._timeScale = 1;
@@ -119,7 +127,14 @@ export class Game {
 
     this.ui = new UI(this);
 
-    window.addEventListener('resize', () => this._resize());
+    this._onResize = () => this._resize();
+    window.addEventListener('resize', this._onResize);
+    window.visualViewport?.addEventListener('resize', this._onResize);
+    screen.orientation?.addEventListener('change', this._onResize);
+    this.fullscreen = new FullscreenControl(document.getElementById('fullscreen-button'), document.getElementById('display-status'), this._onResize);
+    this._onSuspend = () => this.ui.open();
+    window.addEventListener('blur', this._onSuspend);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this._onSuspend(); });
     this.clock = new THREE.Clock();
     this._loop = this._loop.bind(this);
 
@@ -141,7 +156,9 @@ export class Game {
   }
 
   _removeCars() {
-    for (const p of this.players) { this.scene.remove(p.car.group); p.car.dispose(); }
+    for (const p of this.players) {
+      this.scene.remove(p.car.group, p.camera.cam); p.car.dispose(); p.camera.dispose();
+    }
     for (const a of this.ais) { this.scene.remove(a.car.group); a.car.dispose(); }
     this.players = [];
     this.ais = [];
@@ -156,12 +173,12 @@ export class Game {
     if (this.mode === 'coop') {
       const c1 = this._mk(this.p1Car, this.p1Style, 0, -5, true);
       const c2 = this._mk(this.p2Car, this.p2Style, 0, 5, true);
-      this.players.push({ car: c1, control: p1Control, camera: new ChaseCamera(1) });
-      this.players.push({ car: c2, control: new HumanController(this.input, SCHEMES.arrows), camera: new ChaseCamera(1) });
+      this.players.push({ car: c1, control: p1Control, camera: new ChaseCamera(1, this.cameraMode) });
+      this.players.push({ car: c2, control: new HumanController(this.input, SCHEMES.arrows), camera: new ChaseCamera(1, this.cameraMode) });
       this.dom.hud.classList.add('coop');
     } else {
       const c1 = this._mk(this.p1Car, this.p1Style, 0, -5, true);
-      this.players.push({ car: c1, control: p1Control, camera: new ChaseCamera(1) });
+      this.players.push({ car: c1, control: p1Control, camera: new ChaseCamera(1, this.cameraMode) });
       // Grid alongside the player. Each AI carries a gear-shift handicap:
       // Infinity = never up-shifts (stuck in 1st), 5 s = very late, 2 s = moderate.
       const grid = [
@@ -178,7 +195,11 @@ export class Game {
       this.dom.hud.classList.remove('coop');
     }
     const night = timeById(this.timeId).nightLevel;
-    for (const p of this.players) { p.car.nightLevel = night; p.camera.update(p.car, 0.25); }
+    for (const [index, p] of this.players.entries()) {
+      p.car.nightLevel = night; this.scene.add(p.camera.cam); p.camera.update(p.car, 0.25);
+      p.camera.interior.traverse(o => o.layers.set(index + 1));
+      p.camera.cam.layers.enable(index + 1); // each split-screen camera sees only its cabin
+    }
     for (const a of this.ais) a.car.nightLevel = night;
   }
 
@@ -204,7 +225,7 @@ export class Game {
     const m = MAPS[i];
     if (this.track) { this.scene.remove(this.track.group); this.track.dispose(); }
     this.track = new Track({
-      rx: m.rx, rz: m.rz, width: m.width, shape: m.shape,
+      rx: m.rx, rz: m.rz, width: m.width, shape: m.shape, name: m.name, accent: m.accent,
       lampStep: qualityById(this.qualityId).lampStep,
     });
     this.scene.add(this.track.group);
@@ -229,15 +250,17 @@ export class Game {
     document.body.dataset.tod = preset.id;
   }
 
-  // A racing HUD needs the width. In portrait the game keeps running but a prompt covers
-  // it, so the player is never driving a layout that does not fit.
+  // Suspend the simulation while the portrait prompt covers the driving view.
   _watchOrientation() {
     const check = () => {
-      document.body.classList.toggle('portrait', window.innerHeight > window.innerWidth);
+      this.portraitBlocked = window.innerHeight > window.innerWidth;
+      document.body.classList.toggle('portrait', this.portraitBlocked);
+      if (this.portraitBlocked) this.ui?.open();
     };
     check();
     window.addEventListener('resize', check);
     window.addEventListener('orientationchange', check);
+    screen.orientation?.addEventListener('change', check);
   }
 
   // Change graphics quality. Resolution, shadows, star count and fog apply immediately;
@@ -311,16 +334,46 @@ export class Game {
   }
 
   restart() {
+    this.input.clear(); this.touch?.release();
     for (const p of this.players) p.car.reset();
     for (const a of this.ais) a.car.reset();
     this._setupRace();
     this.ui.hideFinish();
-    this.paused = false;
+    // Preserve pause: changing lap count from settings must not start a hidden race.
+    this.inMainMenu = false;
   }
+
+  setPaused(on) {
+    this.paused = !!on;
+    this.input.clear(); this.touch?.setVisible(!on);
+    this._timeScale = 1;
+    this.audio.engine(0, 0, 0, false);
+    this.clock?.getDelta(); // discard elapsed wall time on a pause/resume boundary
+    document.body.classList.toggle('menu-open', this.paused);
+  }
+
+  exitToMenu() {
+    this.restart(); this.inMainMenu = true; this.ui.open();
+    this.ui.menu.querySelector('.panel').scrollTop = 0;
+  }
+
+  setCameraMode(id) {
+    if (!CAMERA_MODES.some(m => m.id === id)) return;
+    this.cameraMode = id;
+    for (const p of this.players) p.camera.setMode(id);
+    try { sessionStorage.setItem('nsr-camera-mode', id); } catch { /* Optional storage. */ }
+    this.ui.refresh();
+  }
+
+  isSuspended() { return this.paused || this.portraitBlocked || document.hidden; }
 
   // ---------- loop ----------
   _resize() {
-    const w = innerWidth, h = innerHeight;
+    const w = Math.max(1, Math.round(window.visualViewport?.width ?? innerWidth));
+    const h = Math.max(1, Math.round(window.visualViewport?.height ?? innerHeight));
+    this._viewWidth = w; this._viewHeight = h;
+    document.documentElement.style.setProperty('--game-width', `${w}px`);
+    document.documentElement.style.setProperty('--game-height', `${h}px`);
     this.renderer.setSize(w, h);
     const aspect = this.mode === 'coop' ? (w / 2) / h : w / h;
     for (const p of this.players) p.camera.resize(aspect);
@@ -337,11 +390,15 @@ export class Game {
     if (this.input.justPressed('Digit1')) this.setGameMode('single');
     if (this.input.justPressed('Digit2')) this.setGameMode('coop');
 
-    if (!this.paused) this._update(raw);
+    if (!this.isSuspended()) this._update(raw);
+    // Settings preview is visual only; no race/AI/physics advances while paused.
+    const cameraDt = this.isSuspended() ? raw : raw * this._timeScale;
+    for (const p of this.players) p.camera.update(p.car, cameraDt, p.car.nosActive && !this.isSuspended());
     this._render();
   }
 
   _update(raw) {
+    if (this.isSuspended()) return;
     // --- speedbreaker: hold to slow the whole simulation, drains its own meter ---
     const p0 = this.players[0];
     let wantSlow = false;
@@ -412,7 +469,6 @@ export class Game {
       this.audio.engine(0, 0, 0, false);
     }
 
-    for (const p of this.players) p.camera.update(p.car, dt, p.car.nosActive);
     this.world.update(dt);
     this.particles.update(dt);
     this._updateHud();
@@ -631,17 +687,23 @@ export class Game {
   }
 
   _render() {
-    const w = innerWidth, h = innerHeight, r = this.renderer;
+    const w = this._viewWidth ?? innerWidth, h = this._viewHeight ?? innerHeight, r = this.renderer;
+    const renderPlayer = (p) => {
+      const visible = p.car.group.visible;
+      if (p.camera.hideCarBody) p.car.group.visible = false;
+      try { r.render(this.scene, p.camera.cam); }
+      finally { p.car.group.visible = visible; }
+    };
     if (this.mode === 'coop' && this.players.length === 2) {
       r.setScissorTest(true);
       r.setViewport(0, 0, w / 2, h); r.setScissor(0, 0, w / 2, h);
-      r.render(this.scene, this.players[0].camera.cam);
+      renderPlayer(this.players[0]);
       r.setViewport(w / 2, 0, w / 2, h); r.setScissor(w / 2, 0, w / 2, h);
-      r.render(this.scene, this.players[1].camera.cam);
+      renderPlayer(this.players[1]);
       r.setScissorTest(false);
       r.setViewport(0, 0, w, h);
     } else if (this.players[0]) {
-      r.render(this.scene, this.players[0].camera.cam);
+      renderPlayer(this.players[0]);
     }
   }
 }

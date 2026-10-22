@@ -7,6 +7,7 @@ import { MAPS } from './maps.js';
 import { CARS, PAINTS, GLOWS, WHEELS, carById, statBars } from './cars.js';
 import { TIMES } from './timeofday.js';
 import { QUALITY_LIST } from './quality.js';
+import { CAMERA_MODES } from './camera.js';
 
 const hex = (n) => '#' + n.toString(16).padStart(6, '0');
 
@@ -45,6 +46,10 @@ export class UI {
     quality.innerHTML = '';
     QUALITY_LIST.forEach((q) => mk(quality, 'quality', q.id, q.name));
 
+    const cameras = this.menu.querySelector('.cameras');
+    cameras.innerHTML = '';
+    CAMERA_MODES.forEach(c => mk(cameras, 'camera', c.id, c.name));
+
     const cars = this.menu.querySelector('.cars');
     cars.innerHTML = '';
     CARS.forEach((c) => mk(cars, 'car', c.id, c.name));
@@ -70,6 +75,7 @@ export class UI {
   }
 
   _wire() {
+    document.getElementById('pause-button').addEventListener('click', () => this.toggle());
     this.menu.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
@@ -79,12 +85,16 @@ export class UI {
 
       if (d.act === 'resume') this.close();
       else if (d.act === 'restart') { g.restart(); this.close(); }
+      else if (d.act === 'exit') g.exitToMenu();
       else if (d.act === 'info') this.infoPanel.classList.toggle('hidden');
       else if (d.mode) g.setGameMode(d.mode);
       else if (d.laps) g.setLaps(+d.laps);
       else if (d.map !== undefined) g.loadMap(+d.map);
       else if (d.time) g.setTimeOfDay(d.time);
       else if (d.quality) g.setQuality(d.quality);
+      else if (d.camera) g.setCameraMode(d.camera);
+      else if (d.touch === 'invert') g.touch?.invertTilt();
+      else if (d.touch === 'center') g.touch?.calibrateTilt();
       else if (d.haptics) g.setHapticsEnabled(d.haptics === 'on');
       else if (d.car) g.setCar(1, d.car);
       else if (d.paint) g.setStyle(1, { paint: PAINTS.find((p) => p.id === d.paint).hex });
@@ -103,8 +113,17 @@ export class UI {
     });
   }
 
-  open() { this.menu.classList.remove('hidden'); this.game.paused = true; this.refresh(); }
-  close() { this.menu.classList.add('hidden'); this.game.paused = false; }
+  open() {
+    this.hideFinish(); this.menu.classList.remove('hidden');
+    this.game.setPaused(true); this.refresh();
+    document.getElementById('pause-button').setAttribute('aria-expanded', 'true');
+  }
+  close() {
+    this.menu.classList.add('hidden'); this.game.inMainMenu = false;
+    this.game.setPaused(false);
+    document.getElementById('pause-button').setAttribute('aria-expanded', 'false');
+    if (this.game.race.phase === 'finished') this.finish.classList.remove('hidden');
+  }
   toggle() { this.menu.classList.contains('hidden') ? this.open() : this.close(); }
 
   showFinish(html) {
@@ -125,6 +144,9 @@ export class UI {
     // AUTO is active while the game is still following the system theme
     mark('[data-time]', (b) => (b.dataset.time === 'auto' ? g.timeAuto : !g.timeAuto && b.dataset.time === g.timeId));
     mark('[data-quality]', (b) => b.dataset.quality === g.qualityId);
+    mark('[data-camera]', b => b.dataset.camera === g.cameraMode);
+    this.menu.querySelector('[data-act="resume"]').textContent = g.inMainMenu ? '▶ START RACE' : g.race.phase === 'finished' ? '▶ RESULTS' : '▶ RESUME';
+    document.getElementById('pause-status').textContent = g.inMainMenu ? 'Choose your settings, then start the race.' : 'Race paused · Resume continues; Exit discards this race.';
 
     // Only offer the vibration toggle where the device can actually vibrate, rather than
     // showing a switch that silently does nothing.

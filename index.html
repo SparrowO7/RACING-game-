@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>NEON STREET RUN</title>
 <link rel="stylesheet" href="style.css" />
 <!-- Three.js is vendored into vendor/ (r160, same build the CDN served) so the desktop
@@ -45,11 +45,31 @@
   <div id="hint">WASD drive · SPACE handbrake drift · L-SHIFT nitrous · C slow-mo · E/Q gears · R reset · ESC menu</div>
 </div>
 
+<div id="game-actions">
+  <button id="pause-button" type="button" aria-controls="menu" aria-expanded="false">☰ MENU / PAUSE</button>
+  <button id="fullscreen-button" type="button" aria-pressed="false">FULLSCREEN</button>
+  <span id="display-status" role="status" aria-live="polite"></span>
+</div>
+
 <!-- pause / main menu -->
 <div id="menu" class="hidden">
   <div class="panel">
     <h1>NEON STREET RUN</h1>
-    <div class="row"><button data-act="resume">▶ RESUME</button><button data-act="restart">⟲ RESTART RACE</button></div>
+    <div class="row"><button data-act="resume">▶ RESUME</button><button data-act="restart">⟲ RESTART RACE</button><button data-act="exit">EXIT TO MENU</button></div>
+    <p class="tip" id="pause-status"></p>
+
+    <h2>CAMERA</h2>
+    <div class="row cameras"></div>
+    <p class="tip">Camera changes apply immediately. Driver view uses a lightweight cabin.</p>
+
+    <div id="tilt-settings">
+      <h2>TILT STEERING</h2>
+      <div class="row">
+        <button id="invert-tilt" data-touch="invert" aria-pressed="false" hidden>INVERT TILT</button>
+        <button id="center-tilt" data-touch="center" hidden>CENTER TILT</button>
+      </div>
+      <p class="tip">Enable TILT while driving. Hold the phone comfortably when resuming to center steering.</p>
+    </div>
 
     <h2>MODE</h2>
     <div class="row"><button data-mode="single">SINGLE · vs 3 AI</button><button data-mode="coop">2-PLAYER · SPLIT</button></div>

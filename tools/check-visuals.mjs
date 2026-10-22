@@ -1,0 +1,62 @@
+// Geometry/lifecycle smoke checks. Canvas is stubbed: this does NOT validate pixels.
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { CARS, WHEELS, DEFAULT_SPEC } from '../js/cars.js';
+import { MAPS } from '../js/maps.js';
+import { TIMES } from '../js/timeofday.js';
+const context = new Proxy({
+  createLinearGradient: () => ({ addColorStop() {} }),
+  createRadialGradient: () => ({ addColorStop() {} }),
+  createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+}, { get: (o, k) => k in o ? o[k] : () => {} });
+globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => context }) };
+const { Car } = await import('../js/car.js');
+const { Track } = await import('../js/track.js');
+const { World } = await import('../js/world.js');
+function checkGeometry(root) {
+  let meshes = 0;
+  root.updateMatrixWorld(true);
+  root.traverse(o => {
+    if (!o.geometry) return;
+    meshes++;
+    for (const key of ['position', 'normal', 'uv']) {
+      const a = o.geometry.getAttribute(key);
+      if (a) for (const value of a.array) assert(Number.isFinite(value), `${key} contains nonfinite values`);
+    }
+    const p = o.geometry.getAttribute('position');
+    if (o.geometry.index) for (const index of o.geometry.index.array) assert(index < p.count, 'index outside vertex buffer');
+    if (o.isInstancedMesh) {
+      assert(o.count <= o.instanceMatrix.count, 'instance buffer overflow');
+      for (const value of o.instanceMatrix.array) assert(Number.isFinite(value), 'invalid instance matrix');
+    }
+    o.geometry.computeBoundingSphere();
+    assert(Number.isFinite(o.geometry.boundingSphere.radius));
+  });
+  return meshes;
+}
+for (const spec of [...CARS, DEFAULT_SPEC]) for (const wheel of WHEELS) {
+  const car = new Car({ spec, style: { wheels: wheel.id, glow: 0x22e3ff } });
+  assert.equal(car._wheels.length, 4); assert.equal(car._frontPivots.length, 2);
+  car.fwdSpeed = 20; car.steer = 0.3; car.syncVisuals(0.1);
+  assert(car._wheels.every(w => w.rotation.x !== 0));
+  assert(car._frontPivots.every(p => p.rotation.y === 0.3));
+  const meshes = checkGeometry(car.group);
+  assert(meshes < 80, `car draw budget exceeded: ${meshes}`);
+  let disposed = 0;
+  car._disposables.forEach(r => r.addEventListener('dispose', () => disposed++));
+  const count = car._disposables.length; car.dispose(); assert.equal(disposed, count);
+}
+console.log('PASS  all 5 cars + fallback / 4 wheel styles: geometry, steering, spin, disposal, <80 meshes');
+for (const quality of ['low', 'medium', 'high']) {
+  const scene = new THREE.Scene(), world = new World(scene, quality);
+  for (const map of MAPS) {
+    const track = new Track(map); world.buildCity(track, map);
+    for (const time of TIMES) { world.applyTime(time, map); track.setNightLevel(time.nightLevel); }
+    const road = checkGeometry(track.group), scenery = checkGeometry(world.cityGroup);
+    assert(road < 400 && scenery < 1300, `unexpected scene growth: ${road}/${scenery}`);
+    console.log(`PASS  ${quality.padEnd(6)} ${map.name.padEnd(20)} road ${road}, scenery ${scenery}`);
+    track.dispose();
+  }
+  assert.equal(scene.children.filter(c => c === world.cityGroup).length, 1);
+}
+console.log('Visual geometry smoke checks passed (GPU rendering requires a browser).');

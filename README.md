@@ -40,6 +40,22 @@ npm run build        # packaged Windows installer in dist/
 Tap the handbrake to swing the tail out, then hold the slide with counter-steer and
 throttle — grip returns as the slip angle comes down. Shift up to unlock more speed.
 
+Mobile: drag the wheel left/right; dragging outside it stays captured until release.
+MENU / PAUSE is always available, including during the countdown. Resume continues the
+race, Restart resets it, and Exit to Menu discards the race and waits for Start Race.
+Returning from another app leaves the race paused. Portrait also suspends gameplay.
+The Fullscreen button requests browser fullscreen; browser/OS policy can refuse it.
+
+Enable TILT while holding the phone comfortably. Settings provide INVERT TILT and
+CENTER TILT; rotating the screen or resuming recalibrates steering. Motion sensors need
+HTTPS (or localhost), so an ordinary LAN HTTP URL can test touch controls but not tilt.
+Unsupported sensors or denied permission fall back to the touch wheel.
+
+Camera settings work on desktop and mobile: Far Chase preserves the original view,
+Close Chase moves nearer while keeping road visibility, and Cockpit / Driver uses a
+lightweight cabin. Switching interpolates immediately without resetting race state.
+The selection survives map changes and page reloads in the same browser session.
+
 ## What's in the menu
 
 Mode (solo vs 3 AI, or two players split-screen), lap count, five circuits, time of day
@@ -67,6 +83,7 @@ There is no browser in CI, so the parts that can be checked headlessly are:
 
 ```bash
 npm run check
+node tools/check-visuals.mjs  # geometry and resource lifecycle smoke checks; no GPU needed
 ```
 
 - **imports** — every named import resolves
@@ -81,10 +98,23 @@ npm run check
 - **physics** — a headless driving simulation: nitrous, braking and reverse, drift and
   recovery, surface grip, frame-rate independence, NaN fuzzing, car-to-car collisions and
   tunnelling at top speed
+- **mobile/menu/camera** — explicit tilt directions and angle wrap, captured touch input
+  cleanup, keyboard signs, pause/countdown/lap transitions, viewport aspect, fullscreen
+  success/refusal, and camera transitions through simulated corners/drift/impact shake.
+  DOM and fullscreen boundaries are mocked here; these are not physical-device tests.
 
 This suite has caught several bugs that reading the code did not, including nitrous being
 silently cancelled by the gear speed cap and cars passing through each other above
 240 km/h.
+
+The procedural art now includes shaped body panels, open wheel arches, framed glazing,
+spoked wheels with stationary calipers, soft underglow and sky reflections. Each circuit
+has district scenery: Dockside cargo cranes, Waterfront marina and cable bridge, Canyon
+rock formations, Grand Circuit's stepped tower, and Airport hangars and control tower.
+Roads include textured asphalt, continuous corner kerbs, grid markings and named gantries.
+`vehicle-design.js`, `road-design.js` and `scenery.js` own these visual details. Geometry
+checks cover all cars, wheel options, maps and quality presets, but do not replace a
+browser check of the final rendered appearance.
 
 ## Deploy
 

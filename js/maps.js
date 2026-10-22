@@ -9,7 +9,7 @@
 
 export const MAPS = [
   {
-    name: 'Dockside Circuit',
+    name: 'Dockside Circuit', district: 'harbor',
     rx: 200, rz: 135, width: 24, laps: 3,
     sky: 0x141d3e, accent: 0x22e3ff, ground: 0x12162c, infield: 'plaza', palms: false,
     // long right-hand straight, hairpin at turn 3, esses on the back section
@@ -24,7 +24,7 @@ export const MAPS = [
     ],
   },
   {
-    name: 'Waterfront Sweep',
+    name: 'Waterfront Sweep', district: 'marina',
     rx: 215, rz: 150, width: 26, laps: 3,
     sky: 0x08202e, accent: 0x2ff0d0, ground: 0x0a1b24, infield: 'water', palms: true,
     // continuous alternating sweepers — flowing, high average speed
@@ -36,7 +36,7 @@ export const MAPS = [
     ],
   },
   {
-    name: 'Canyon Run',
+    name: 'Canyon Run', district: 'canyon',
     rx: 162, rz: 120, width: 22, laps: 4,
     sky: 0x1c1026, accent: 0xffb347, ground: 0x1a1118, infield: 'industrial', palms: false,
     // tight and relentless: a corner every few seconds. Radius swings are kept modest and
@@ -50,7 +50,7 @@ export const MAPS = [
     ],
   },
   {
-    name: 'Grand Circuit',
+    name: 'Grand Circuit', district: 'downtown',
     rx: 255, rz: 175, width: 26, laps: 2,
     sky: 0x120e30, accent: 0xff2d95, ground: 0x14102a, infield: 'towers', palms: false,
     // the long one: three big straights joined by fast loaded corners
@@ -62,7 +62,7 @@ export const MAPS = [
     ],
   },
   {
-    name: 'Airport Chicane',
+    name: 'Airport Chicane', district: 'airport',
     rx: 230, rz: 125, width: 28, laps: 3,
     sky: 0x101830, accent: 0x8aff6b, ground: 0x101528, infield: 'plaza', palms: false,
     // two runway-length straights, each ended by a hard chicane — top-gear and NOS track

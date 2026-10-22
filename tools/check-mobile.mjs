@@ -1,0 +1,198 @@
+// Behavioral regressions using real game/controller methods with DOM/GPU boundaries
+// replaced by small event fakes. These checks are not physical-device tests.
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { CARS } from '../js/cars.js';
+import { Race } from '../js/race.js';
+import { stepVehicle } from '../js/physics.js';
+
+class Element extends EventTarget {
+  constructor() {
+    super(); this.style = { setProperty() {} }; this.dataset = {}; this.hidden = false;
+    this.classes = new Set(); this.captures = new Set(); this.childrenBySelector = new Map();
+    this.classList = {
+      add: (...keys) => keys.forEach(k => this.classes.add(k)),
+      remove: (...keys) => keys.forEach(k => this.classes.delete(k)),
+      contains: k => this.classes.has(k),
+      toggle: (k, on = !this.classes.has(k)) => on ? this.classes.add(k) : this.classes.delete(k),
+    };
+  }
+  set innerHTML(value) {
+    this.html = value;
+    for (const match of value.matchAll(/class="([^"]+)"(?: data-btn="([^"]+)")?/g)) {
+      const child = new Element(); match[1].split(' ').forEach(c => this.childrenBySelector.set('.' + c, child));
+      if (match[2]) child.dataset.btn = match[2];
+    }
+  }
+  querySelector(s) { return this.childrenBySelector.get(s); }
+  querySelectorAll(s) { return s === '[data-btn]' ? [...new Set(this.childrenBySelector.values())].filter(e => e.dataset.btn) : []; }
+  setPointerCapture(id) { this.captures.add(id); }
+  hasPointerCapture(id) { return this.captures.has(id); }
+  releasePointerCapture(id) { this.captures.delete(id); fire(this, 'lostpointercapture', { pointerId: id }); }
+  getBoundingClientRect() { return { width: 152, height: 152 }; }
+  setAttribute(k, v) { this[k] = v; }
+  appendChild() {}
+  remove() {}
+  getContext() { return context; }
+}
+const context = new Proxy({
+  createLinearGradient: () => ({ addColorStop() {} }),
+  createRadialGradient: () => ({ addColorStop() {} }),
+  createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+}, { get: (o, k) => k in o ? o[k] : () => {} });
+function fire(target, type, props = {}) {
+  const event = new Event(type, { cancelable: true });
+  Object.entries(props).forEach(([k, v]) => Object.defineProperty(event, k, { value: v }));
+  target.dispatchEvent(event);
+}
+const elements = new Map();
+const doc = Object.assign(new EventTarget(), {
+  hidden: false, body: new Element(), documentElement: new Element(),
+  createElement: () => new Element(),
+  getElementById: id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); },
+});
+globalThis.document = doc;
+globalThis.window = Object.assign(new EventTarget(), { isSecureContext: true, DeviceOrientationEvent: function () {}, matchMedia: () => ({ matches: false }) });
+globalThis.screen = { orientation: Object.assign(new EventTarget(), { angle: 0 }) };
+globalThis.innerWidth = 1280; globalThis.innerHeight = 720;
+globalThis.sessionStorage = { setItem() {}, getItem() { return null; } };
+const { TouchControls, lateralTilt, tiltSteering, dragSteering, normalizeAngle } = await import('../js/touch.js');
+const { Input, HumanController, SCHEMES } = await import('../js/input.js');
+const { Game } = await import('../js/game.js');
+const { UI } = await import('../js/ui.js');
+const { Car } = await import('../js/car.js');
+const { ChaseCamera } = await import('../js/camera.js');
+const { FullscreenControl } = await import('../js/fullscreen.js');
+
+for (const [angle, beta, gamma] of [[0, 0, 20], [90, 20, 0], [180, 0, -20], [270, -20, 0], [-90, -20, 0], [450, 20, 0]]) {
+  const right = lateralTilt(beta, gamma, angle), left = lateralTilt(-beta, -gamma, angle);
+  assert(tiltSteering(right, 0) < 0, `screen-right tilt must turn right at ${angle}`);
+  assert(tiltSteering(left, 0) > 0, `screen-left tilt must turn left at ${angle}`);
+  assert.equal(tiltSteering(right, 0, true), -tiltSteering(right, 0));
+}
+assert.equal(normalizeAngle(359), -1);
+assert(Math.abs(tiltSteering(-179, 179)) < 0.03, 'crossing beta wrap must not jump to full lock');
+assert.equal(tiltSteering(1, 0), 0); assert.equal(lateralTilt(NaN, 0, 90), null);
+assert.equal(lateralTilt(0, Infinity, 90), null);
+assert.equal(dragSteering(-1000, 152), 1); assert.equal(dragSteering(1000, 152), -1);
+console.log('PASS tilt: explicit left/right across 6 rotations, single inversion, deadzone, wrap, invalid data');
+
+const touch = new TouchControls();
+fire(touch._wheel, 'pointerdown', { pointerId: 1, clientX: 100, button: 0 });
+fire(touch._wheel, 'pointermove', { pointerId: 1, clientX: 1000 });
+assert.equal(touch.steer, -1, 'captured drag outside the wheel still steers');
+fire(touch._wheel, 'lostpointercapture', { pointerId: 1 }); assert.equal(touch.steer, 0);
+fire(touch._wheel, 'pointerdown', { pointerId: 2, clientX: 100, button: 0 });
+fire(touch._wheel, 'pointermove', { pointerId: 2, clientX: 30 }); assert.equal(touch.steer, 1);
+fire(touch._wheel, 'pointercancel', { pointerId: 2 }); assert.equal(touch.steer, 0);
+const pedal = touch._root.querySelectorAll('[data-btn]').find(b => b.dataset.btn === 'throttle');
+for (const id of [3, 4]) fire(pedal, 'pointerdown', { pointerId: id, button: 0 });
+fire(pedal, 'pointerup', { pointerId: 3 }); assert.equal(touch.throttle, 1);
+fire(window, 'blur'); assert.equal(touch.throttle, 0); assert.equal(touch.steer, 0);
+fire(pedal, 'pointerdown', { pointerId: 5, button: 0 });
+doc.hidden = true; fire(doc, 'visibilitychange'); doc.hidden = false; assert.equal(touch.throttle, 0);
+touch.setTilt(true); touch._handleTilt({ beta: 0, gamma: 0 }); touch._handleTilt({ beta: 0, gamma: 25 });
+assert(touch.steer < 0);
+screen.orientation.angle = 90; fire(screen.orientation, 'change');
+touch._handleTilt({ beta: 30, gamma: 0 }); assert.equal(touch.steer, 0, 'rotation recalibrates');
+touch._handleTilt({ beta: 10, gamma: 0 }); assert(touch.steer > 0);
+touch.setVisible(false); touch._handleTilt({ beta: 80, gamma: 0 }); assert.equal(touch.steer, 0);
+touch.setVisible(true); touch.setTilt(false);
+window.DeviceOrientationEvent.requestPermission = async () => 'denied';
+await touch.toggleTilt(); assert.equal(touch.tiltEnabled, false);
+delete window.DeviceOrientationEvent.requestPermission;
+touch.dispose();
+console.log('PASS touch: captured outside drag, cancellation, lost capture, multi-touch pedals, blur, hidden page, rotation, pause, permission denial');
+
+const input = new Input(), keyboard = new HumanController(input, SCHEMES.wasd);
+fire(window, 'keydown', { code: 'KeyA' }); assert.equal(keyboard.steer, 1);
+input.clear(); fire(window, 'keydown', { code: 'KeyD' }); assert.equal(keyboard.steer, -1);
+fire(window, 'keydown', { code: 'KeyW' }); assert.equal(keyboard.throttle, 1);
+fire(window, 'blur'); input.beginFrame(); assert.equal(keyboard.throttle, 0); assert.equal(keyboard.steer, 0);
+assert.equal(input.justPressed('KeyW'), false);
+console.log('PASS desktop: WASD sign conventions and focus cleanup unchanged');
+
+// Test the actual loop suspension gate and menu methods, using real lap/countdown logic.
+const game = Object.create(Game.prototype);
+const car = new Car({ spec: CARS[0] }); car.isPlayer = true; car.position.set(100, 0, 0);
+const track = { waypoints: Array.from({ length: 16 }, (_, i) => ({ x: Math.cos(i / 16 * Math.PI * 2) * 100, z: Math.sin(i / 16 * Math.PI * 2) * 100 })) };
+Object.assign(game, { input, players: [{ car, camera: new ChaseCamera(1) }], ais: [], race: new Race(), paused: false, portraitBlocked: false, audio: { engine() {} }, clock: { getDelta: () => 0.03 }, totalLaps: 1, inMainMenu: false, mode: 'single', _timeScale: 1 });
+game.race.setup(track, 1, [car]);
+const ui = Object.create(UI.prototype); game.ui = ui;
+ui.game = game; ui.menu = new Element(); ui.finish = new Element(); ui.menu.classList.add('hidden');
+ui.menu.childrenBySelector.set('.panel', new Element()); ui.refresh = () => {};
+game._setupRace = () => game.race.setup(track, game.totalLaps, [car]);
+game._render = () => {}; let advances = 0;
+game._update = dt => { advances++; game.race.update(dt); };
+for (let repeat = 0; repeat < 3; repeat++) {
+  ui.open(); const remaining = game.race.countdown, time = game.race.time;
+  for (let frame = 0; frame < 100; frame++) game._loop();
+  assert.equal(game.race.countdown, remaining); assert.equal(game.race.time, time); assert.equal(advances, 0);
+  ui.close(); game._loop(); assert(game.race.countdown < remaining); advances = 0;
+}
+game.race.phase = 'racing'; ui.open(); const raceTime = game.race.time;
+game.setLaps(2); assert.equal(game.paused, true, 'lap selection must not unpause');
+assert.equal(game.race.phase, 'countdown'); game._loop(); assert.equal(game.race.countdown, 3);
+ui.close(); game.race.phase = 'racing';
+for (const i of [4, 8, 12, 0, 4, 8, 12, 0]) {
+  car.position.set(track.waypoints[i].x, 0, track.waypoints[i].z); game._loop();
+}
+assert.equal(game.race.phase, 'finished'); assert.equal(game.race.entryOf(car).lap, 2);
+ui.open(); ui.close(); assert(!ui.finish.classList.contains('hidden'), 'finished results return after menu');
+game.exitToMenu(); assert(game.paused && game.inMainMenu); assert.equal(game.race.countdown, 3);
+game._loop(); assert.equal(game.race.countdown, 3); ui.close(); assert.equal(game.inMainMenu, false);
+game.portraitBlocked = true; const before = game.race.countdown; game._loop(); assert.equal(game.race.countdown, before);
+game.portraitBlocked = false; doc.hidden = true; game._loop(); doc.hidden = false; assert.equal(game.race.countdown, before);
+assert.equal(Game.prototype.isSuspended.call({ paused: true }), true);
+console.log('PASS menu: repeated countdown pause/resume, active race, lap settings, lap completion, results, exit/start, portrait and hidden-page suspension');
+
+const sizes = [];
+game.renderer = { setSize: (...args) => sizes.push(args) };
+window.visualViewport = { width: 844, height: 390 }; game._resize();
+assert.deepEqual(sizes.at(-1), [844, 390]); assert.equal(game.players[0].camera.cam.aspect, 844 / 390);
+game.mode = 'coop'; window.visualViewport = { width: 390, height: 844 }; game._resize();
+assert.equal(game.players[0].camera.cam.aspect, 195 / 844);
+delete window.visualViewport;
+console.log('PASS viewport: mobile landscape/portrait renderer dimensions and split-screen camera aspect');
+
+const fsDoc = Object.assign(new EventTarget(), { documentElement: {}, fullscreenEnabled: true, fullscreenElement: null });
+fsDoc.documentElement.requestFullscreen = async opts => { assert.equal(opts.navigationUI, 'hide'); fsDoc.fullscreenElement = fsDoc.documentElement; fire(fsDoc, 'fullscreenchange'); };
+fsDoc.exitFullscreen = async () => { fsDoc.fullscreenElement = null; fire(fsDoc, 'fullscreenchange'); };
+const button = new Element(), status = new Element(); let resizeCount = 0;
+const fs = new FullscreenControl(button, status, () => resizeCount++, fsDoc);
+await fs.toggle(); assert.equal(button.textContent, 'EXIT FULLSCREEN'); assert.equal(button['aria-pressed'], 'true');
+await fs.toggle(); assert.equal(button.textContent, 'FULLSCREEN');
+fsDoc.documentElement.requestFullscreen = async () => { throw new Error('Refused'); };
+await fs.toggle(); assert.match(status.textContent, /refused/); assert.equal(button.disabled, false);
+fsDoc.documentElement.requestFullscreen = undefined; await fs.toggle(); assert.match(status.textContent, /unavailable/);
+assert(resizeCount >= 3); fs.dispose();
+console.log('PASS fullscreen: enter/exit, browser event synchronization, rejection, unsupported fallback, resize callbacks');
+
+for (const spec of CARS) {
+  const vehicle = new Car({ spec }), camera = new ChaseCamera(16 / 9);
+  camera.update(vehicle, 1 / 60); assert.equal(camera.mode, 'far'); assert.equal(camera._back, 9);
+  const farPosition = camera.cam.position.clone(); camera.setMode('close'); camera.update(vehicle, 1 / 60);
+  assert(camera.cam.position.distanceTo(farPosition) < 0.8, 'switch must interpolate');
+  for (let frame = 0; frame < 180; frame++) camera.update(vehicle, 1 / 60);
+  assert(camera.cam.position.distanceTo(vehicle.position) < farPosition.distanceTo(vehicle.position));
+  camera.setMode('cockpit');
+  for (let frame = 0; frame < 180; frame++) camera.update(vehicle, 1 / 60);
+  assert(camera.hideCarBody && camera.interior.visible);
+  for (let frame = 0; frame < 600; frame++) {
+    stepVehicle(vehicle, { throttle: 1, brake: 0, steer: Math.sin(frame / 60) * 0.8, handbrake: frame > 200 && frame < 260, nos: frame < 90 }, 1 / 60);
+    if (frame % 120 === 0) camera.addShake(1);
+    camera.update(vehicle, 1 / 60, vehicle.nosActive);
+    assert(camera.cam.position.y >= 1.05);
+    const delta = camera.cam.position.clone().sub(vehicle.position);
+    assert(Math.hypot(delta.x, delta.z) < 0.6, 'driver camera must stay attached in turns/drift');
+    assert(camera.cam.getWorldDirection(new THREE.Vector3()).dot(new THREE.Vector3(Math.sin(vehicle.heading), 0, Math.cos(vehicle.heading))) > 0.99);
+    assert([...camera.cam.position, ...camera.cam.quaternion].every(Number.isFinite));
+  }
+  camera.resize(390 / 844); assert.equal(camera.cam.aspect, 390 / 844);
+  camera.setMode('far'); for (let i = 0; i < 180; i++) camera.update(vehicle, 1 / 60);
+  assert(!camera.hideCarBody && !camera.interior.visible);
+  camera.dispose(); vehicle.dispose();
+}
+input.dispose(); car.dispose(); game.players[0].camera.dispose();
+console.log('PASS cameras: all cars, stationary/moving switches, close framing, driver seat attachment, corners, drift, impact shake, resize, far restoration');
+console.log('Mobile/menu/camera regression checks passed; browser/device checks remain separate.');

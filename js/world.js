@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { skyTextureFor, timeById, DEFAULT_TIME, registerGlow, applyGlow } from './timeofday.js';
 import { qualityById } from './quality.js';
+import { buildDistrict } from './scenery.js';
 
 const BOX = new THREE.BoxGeometry(1, 1, 1);
 
@@ -186,6 +187,21 @@ export class World {
     this.fill.position.set(...preset.fill.pos);
 
     if (renderer) renderer.toneMappingExposure = preset.exposure;
+    // A small, filtered environment gives paint and glazing broad sky reflections.
+    // Rebuild only on a time change, not every map or quality change.
+    if (renderer && this._environmentTime !== preset.id) {
+      const c = document.createElement('canvas'); c.width = 512; c.height = 256;
+      const g = c.getContext('2d'); g.drawImage(this._skyCanvas, 0, 0, 512, 256);
+      const band = g.createLinearGradient(0, 75, 0, 165);
+      band.addColorStop(0, '#e5f3ff00'); band.addColorStop(0.45, preset.id === 'day' ? '#e5f3ff' : '#8eaac3'); band.addColorStop(1, '#14202e00');
+      g.fillStyle = band; g.fillRect(0, 75, 512, 90);
+      const texture = new THREE.CanvasTexture(c); texture.mapping = THREE.EquirectangularReflectionMapping; texture.colorSpace = THREE.SRGBColorSpace;
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const target = pmrem.fromEquirectangular(texture);
+      this.scene.environment = target.texture;
+      this._environment?.dispose(); this._environment = target; this._environmentTime = preset.id;
+      texture.dispose(); pmrem.dispose();
+    }
 
     this.stars.material.opacity = preset.stars;
     this.stars.visible = preset.stars > 0.01;
@@ -215,7 +231,17 @@ export class World {
   buildCity(track, theme = {}) {
     if (this.cityGroup) {
       this.scene.remove(this.cityGroup);
-      this.cityGroup.traverse((o) => { if (o.geometry && o.geometry !== BOX) o.geometry.dispose(); });
+      const shared = new Set([...WINDOW_MATS, ...NEON_MATS, SKYLINE_MAT]);
+      const resources = new Set();
+      this.cityGroup.traverse((o) => {
+        if (o.geometry && o.geometry !== BOX) resources.add(o.geometry);
+        if (o.material && !shared.has(o.material)) {
+          resources.add(o.material);
+          for (const key of ['map', 'emissiveMap']) if (o.material[key]) resources.add(o.material[key]);
+        }
+        if (o.isInstancedMesh) o.dispose();
+      });
+      resources.forEach(r => r.dispose());
     }
     this._spinners = [];
     this._cityGlows = [];
@@ -226,11 +252,12 @@ export class World {
     this.track = track;
     this.clearance = track.width / 2 + 10; // nothing solid closer than this to the road
 
-    this._trees(group, track, theme);
+    if (!['canyon', 'airport'].includes(theme.district)) this._trees(group, track, theme);
     this._billboards(group, track, accent);
-    this._towers(group, track, theme);
+    if (!['canyon', 'airport'].includes(theme.district)) this._towers(group, track, theme);
     this._infield(group, track, theme, accent);
-    this._skyline(group, track);
+    if (theme.district !== 'canyon') this._skyline(group, track);
+    buildDistrict(group, track, theme, this.q, this._cityGlows);
 
     this.cityGroup = group;
     this.scene.add(group);
@@ -245,6 +272,7 @@ export class World {
       if (Math.random() < 0.45) continue;
       const off = track.width / 2 + 6 + Math.random() * 16;
       const e = track.edgePoint(i, off);
+      if (track.distanceTo(e.x, e.z) < track.width / 2 + 5) continue;
       slots.push(e);
     }
     if (!slots.length) return;
@@ -313,32 +341,11 @@ export class World {
     }
   }
 
-  // Infield: a tinted patch plus a landmark pylon with a slowly rotating searchlight.
+  // Infield water and planting complement the district's authored landmarks.
   // Candidate positions are rejected unless they clear the road by `clearance`.
   _infield(group, track, theme, accent) {
     const kind = theme.infield ?? 'plaza';
     const ex = track.extent.x, ez = track.extent.z;
-
-    // the pylon sits at the centroid, which is always deep inside the loop
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 2.2, 3, 8), new THREE.MeshStandardMaterial({ color: 0x20283c, metalness: 0.4, roughness: 0.6 }));
-    base.position.y = 1.5; base.castShadow = true; group.add(base);
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.7, 28, 8), new THREE.MeshStandardMaterial({ color: 0x161b2b }));
-    mast.position.y = 16; group.add(mast);
-    const accentMat = new THREE.MeshStandardMaterial({ color: accent, emissive: accent, emissiveIntensity: 1.6 });
-    registerGlow(this._cityGlows, accentMat, { floor: 0.12 });
-    for (let i = 0; i < 4; i++) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(2.4 - i * 0.3, 0.18, 8, 24), accentMat);
-      ring.position.y = 8 + i * 5.5; ring.rotation.x = Math.PI / 2; group.add(ring);
-    }
-    const beacon = new THREE.Mesh(new THREE.SphereGeometry(1.1, 12, 10), accentMat);
-    beacon.position.y = 31; group.add(beacon);
-
-    const spin = new THREE.Group(); spin.position.y = 30;
-    const beam = new THREE.Mesh(new THREE.ConeGeometry(7, 36, 16, 1, true),
-      registerGlow(this._cityGlows, new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })));
-    beam.position.set(17, -7, 0); beam.rotation.z = Math.PI / 2 + 0.5; spin.add(beam);
-    group.add(spin);
-    this._spinners.push({ obj: spin, speed: 0.5 });
 
     // scatter infield dressing, rejecting anything near the road
     const tryPlace = (make, attempts) => {
@@ -346,18 +353,16 @@ export class World {
         const x = (Math.random() - 0.5) * 2 * ex * 0.8;
         const z = (Math.random() - 0.5) * 2 * ez * 0.8;
         if (track.distanceTo(x, z) < this.clearance + 8) continue;
-        if (Math.hypot(x, z) < 12) continue; // keep the pylon's footprint clear
+        if (Math.hypot(x, z) < (theme.district === 'downtown' ? 45 : 12)) continue;
         make(x, z);
       }
     };
 
     if (kind === 'water') {
-      const waterMat = new THREE.MeshStandardMaterial({ color: 0x0b3b4a, roughness: 0.22, metalness: 0.55 });
-      tryPlace((x, z) => {
-        const r = 22 + Math.random() * 30;
-        const pond = new THREE.Mesh(new THREE.CircleGeometry(r, 24), waterMat);
-        pond.rotation.x = -Math.PI / 2; pond.position.set(x, 0.03, z); group.add(pond);
-      }, 7);
+      const waterMat = new THREE.MeshStandardMaterial({ color: 0x174d62, roughness: 0.25, metalness: 0.6 });
+      const water = new THREE.Mesh(new THREE.CircleGeometry(1, 64), waterMat);
+      water.scale.set(ex * 0.53, ez * 0.52, 1);
+      water.rotation.x = -Math.PI / 2; water.position.y = 0.035; group.add(water);
     }
     if (theme.palms) {
       const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5a4326, roughness: 1 });
@@ -374,7 +379,7 @@ export class World {
         }
       }, 14);
     }
-    if (kind === 'industrial') {
+    if (kind === 'industrial' && theme.district !== 'canyon') {
       const crateMat = new THREE.MeshStandardMaterial({ color: 0x3a2f22, roughness: 0.9 });
       tryPlace((x, z) => {
         const sz = 2.5 + Math.random() * 3;
@@ -382,7 +387,7 @@ export class World {
         crate.position.set(x, sz / 2, z); crate.castShadow = true; group.add(crate);
       }, 22);
     }
-    if (kind === 'towers' || kind === 'plaza') {
+    if (theme.district === 'downtown') {
       const count = kind === 'towers' ? 14 : 7;
       tryPlace((x, z) => {
         const w = 11 + Math.random() * 11, d = 11 + Math.random() * 11;

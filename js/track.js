@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { controlPoints, splineLoop, loopNormals, loopBounds } from './trackgeom.js';
 import { registerGlow, applyGlow } from './timeofday.js';
+import { asphaltTexture, dressRoad, signTexture } from './road-design.js';
 
 const RAIL_INNER = 0x22e3ff; // cyan  = inside edge
 const RAIL_OUTER = 0xff2d95; // magenta = outside edge
@@ -38,6 +39,8 @@ const GLOW_TEX = glowTexture();
 
 export class Track {
   constructor(config = {}) {
+    this.name = config.name || 'Street Circuit';
+    this.accent = config.accent ?? RAIL_INNER;
     this.width = config.width ?? 24;
     this.lampStep = config.lampStep ?? 11;   // from the quality preset
     const rx = config.rx ?? 180, rz = config.rz ?? 120;
@@ -147,31 +150,34 @@ export class Track {
     this._gantry();
     this._gates();
     this._lamps();
+    dressRoad(this);
   }
 
   _ribbon() {
-    const wp = this.waypoints, n = wp.length, half = this.width / 2, pos = [];
-    for (let i = 0; i < n; i++) {
-      const p = wp[i], nrm = this._normals[i];
+    const wp = this.waypoints, n = wp.length, half = this.width / 2, pos = [], uvs = [];
+    for (let i = 0; i <= n; i++) {
+      const p = wp[i % n], nrm = this._normals[i % n];
       pos.push(p.x + nrm.nx * half, 0.03, p.z + nrm.nz * half);
       pos.push(p.x - nrm.nx * half, 0.03, p.z - nrm.nz * half);
+      uvs.push(0, i / n * this.length / 10, this.width / 10, i / n * this.length / 10);
     }
     const idx = [];
     for (let i = 0; i < n; i++) {
-      const a0 = i * 2, b0 = i * 2 + 1, a1 = ((i + 1) % n) * 2, b1 = ((i + 1) % n) * 2 + 1;
+      const a0 = i * 2, b0 = i * 2 + 1, a1 = (i + 1) * 2, b1 = (i + 1) * 2 + 1;
       idx.push(a0, b0, a1, b0, b1, a1);
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geo.setIndex(idx); geo.computeVertexNormals();
-    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x1b1f2b, roughness: 0.95, side: THREE.DoubleSide }));
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xb2bac5, map: asphaltTexture(), roughness: 0.82, metalness: 0.08, side: THREE.DoubleSide }));
     mesh.receiveShadow = true;
     this.group.add(mesh);
   }
 
   _dashes() {
     const wp = this.waypoints, n = wp.length;
-    const mat = new THREE.MeshStandardMaterial({ color: 0xf4d35e, emissive: 0x5a4a10, emissiveIntensity: 0.5 });
+    const mat = new THREE.MeshStandardMaterial({ color: 0xd5cb9f, roughness: 0.9 });
     const inst = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.35, 3), mat, n);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     const flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
@@ -194,7 +200,7 @@ export class Track {
       const a0 = this._normals[i], a1 = this._normals[(i + 1) % n];
       if (a0.nx * a1.nx + a0.nz * a1.nz < 0.9994) corners.push(i);
     }
-    const geo = new THREE.BoxGeometry(1.0, 0.14, 1.7);
+    const geo = new THREE.BoxGeometry(1.0, 0.14, this.length / n * 0.96);
     const redMat = new THREE.MeshStandardMaterial({ color: 0xd21f2f, roughness: 0.6, emissive: 0x3a0608, emissiveIntensity: 0.4 });
     const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.6 });
     const cap = corners.length * 2 + 2;
@@ -222,14 +228,14 @@ export class Track {
   // Low neon guardrails on both edges: dark wall + glowing top rail. Cyan inside,
   // magenta outside, so the circuit's direction always reads at a glance.
   _barriers() {
-    const wp = this.waypoints, n = wp.length, half = this.width / 2, H = 1.4;
+    const wp = this.waypoints, n = wp.length, half = this.width / 2, H = 1.05;
     const wall = (sideSign, railColor) => {
       const wallPos = [], railPos = [], idx = [];
       for (let i = 0; i < n; i++) {
         const p = wp[i], nrm = this._normals[i];
         const ex = p.x + nrm.nx * half * sideSign, ez = p.z + nrm.nz * half * sideSign;
         wallPos.push(ex, 0, ez, ex, H, ez);
-        railPos.push(ex, H, ez, ex, H + 0.2, ez);
+        railPos.push(ex, H, ez, ex, H + 0.065, ez);
       }
       for (let i = 0; i < n; i++) {
         const a0 = i * 2, b0 = i * 2 + 1, a1 = ((i + 1) % n) * 2, b1 = ((i + 1) % n) * 2 + 1;
@@ -246,7 +252,7 @@ export class Track {
       registerGlow(this._glows, railMat, { dimColor: true, floor: 0.45 });
       this.group.add(new THREE.Mesh(rg, railMat));
     };
-    wall(1, RAIL_INNER);
+    wall(1, this.accent);
     wall(-1, RAIL_OUTER);
   }
 
@@ -271,10 +277,11 @@ export class Track {
     const beam = new THREE.Mesh(new THREE.BoxGeometry(this.width + 2, 0.8, 0.8),
       new THREE.MeshStandardMaterial({ color: 0x151a26 }));
     beam.position.set(pose.x, H, pose.z); beam.rotation.y = pose.heading; this.group.add(beam);
-    const bannerMat = new THREE.MeshStandardMaterial({ color: 0x0b0e1a, emissive: RAIL_INNER, emissiveIntensity: 0.6 });
+    const tex = signTexture(this.name, 'N S R  /  NIGHT RUNNERS CLUB     •     START / FINISH', this.accent);
+    const bannerMat = new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.6 });
     registerGlow(this._glows, bannerMat, { floor: 0.3 });
-    const banner = new THREE.Mesh(new THREE.BoxGeometry(this.width, 1.3, 0.25), bannerMat);
-    banner.position.set(pose.x, H - 1.0, pose.z); banner.rotation.y = pose.heading; this.group.add(banner);
+    const banner = new THREE.Mesh(new THREE.BoxGeometry(this.width, 2.8, 0.35), bannerMat);
+    banner.position.set(pose.x, H + 0.8, pose.z); banner.rotation.y = pose.heading; this.group.add(banner);
   }
 
   _gates() {
@@ -316,6 +323,15 @@ export class Track {
   setNightLevel(level) { applyGlow(this._glows, level); }
 
   dispose() {
-    this.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose?.(); });
+    const resources = new Set();
+    this.group.traverse((o) => {
+      if (o.isInstancedMesh) o.dispose();
+      if (o.geometry) resources.add(o.geometry);
+      if (o.material) {
+        resources.add(o.material);
+        for (const key of ['map', 'emissiveMap']) if (o.material[key] && o.material[key] !== GLOW_TEX) resources.add(o.material[key]);
+      }
+    });
+    resources.forEach(r => r.dispose());
   }
 }

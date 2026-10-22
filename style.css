@@ -9,6 +9,25 @@
 html, body { width: 100%; height: 100%; overflow: hidden; background: var(--ink);
   font-family: "Segoe UI", system-ui, Arial, sans-serif; color: #fff; }
 #game-canvas { display: block; width: 100%; height: 100%; }
+html, body { width: var(--game-width, 100%); height: var(--game-height, 100%); }
+#game-canvas { touch-action: none; }
+#hud, #touch-ui, #menu, #finish, #rotate-prompt { width: var(--game-width, 100%); height: var(--game-height, 100%); }
+
+#game-actions {
+  position: fixed; top: max(10px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right));
+  z-index: 70; display: flex; gap: 8px; align-items: center;
+}
+#game-actions button {
+  min-height: 44px; padding: 8px 12px; border-radius: 9px; cursor: pointer;
+  color: #fff; font: 800 12px "Segoe UI", sans-serif; background: var(--panel);
+  border: 1px solid rgba(34,227,255,.5); touch-action: manipulation;
+}
+#fullscreen-button, #tilt-settings { display: none; }
+body.touch-device #fullscreen-button, body.touch-device #tilt-settings { display: block; }
+body.touch-device { --t-unit: 152px; --t-inset: 18px; }
+body.touch-device #game-actions { right: max(calc(var(--t-inset) + var(--t-unit) * .66 + 8px), env(safe-area-inset-right)); white-space: nowrap; }
+#display-status { position: absolute; right: 0; top: 50px; max-width: 260px; white-space: normal; background: var(--panel); font-size: 12px; }
+#display-status:empty { display: none; }
 
 /* ---------- HUD (click-through) ---------- */
 #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
@@ -77,6 +96,10 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: var(--ink)
   position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
   background: rgba(5, 8, 18, .72); backdrop-filter: blur(4px);
 }
+#menu { padding-top: 58px; }
+#menu .panel { max-height: calc(var(--game-height, 100dvh) - 76px); }
+.panel { touch-action: pan-y; overscroll-behavior: contain; }
+button[hidden] { display: none !important; }
 #menu.hidden, #finish.hidden { display: none; }
 .panel {
   width: min(560px, 92vw); max-height: 92vh; overflow: auto; padding: 26px 28px; border-radius: 18px;
@@ -213,7 +236,7 @@ body[data-tod="dusk"] #hint {
    larger screens NITRO drops down beside the pedals and the toggles sit above it, all
    inside the arc the thumbs actually sweep. */
 #touch-ui {
-  position: fixed; inset: 0; z-index: 20; pointer-events: none; touch-action: none;
+  position: fixed; inset: 0; z-index: 20; pointer-events: none;
   --t-unit: 152px;      /* steering wheel diameter; everything else is relative */
   --t-inset: 18px;
 }
@@ -227,9 +250,11 @@ body[data-tod="dusk"] #hint {
   background: radial-gradient(circle at 50% 45%, rgba(34, 227, 255, .08), rgba(8, 11, 22, .5) 70%);
   border: 1px solid rgba(255, 255, 255, .13);
 }
+.t-wheel { left: max(var(--t-inset), env(safe-area-inset-left)); bottom: max(var(--t-inset), env(safe-area-inset-bottom)); }
 .t-wheel.active { border-color: rgba(34, 227, 255, .55); box-shadow: 0 0 22px rgba(34, 227, 255, .3); }
 .t-wheel.tilt-mode { border-style: dashed; border-color: rgba(255, 210, 63, .55); }
 .t-wheel-dial { position: relative; width: 82%; height: 82%; transition: transform .05s linear; }
+.t-wheel.active .t-wheel-dial { transition: none; }
 .t-wheel-rim {
   position: absolute; inset: 0; border-radius: 50%;
   border: calc(var(--t-unit) * .059) solid rgba(226, 234, 248, .9);
@@ -260,6 +285,7 @@ body[data-tod="dusk"] #hint {
   position: absolute; right: var(--t-inset); bottom: var(--t-inset);
   display: flex; align-items: flex-end; gap: calc(var(--t-unit) * .08); pointer-events: none;
 }
+.t-pedals { right: max(var(--t-inset), env(safe-area-inset-right)); bottom: max(var(--t-inset), env(safe-area-inset-bottom)); }
 .t-btn {
   pointer-events: auto; border: none; border-radius: 50%; color: #06101c;
   font-weight: 900; letter-spacing: 1px; display: grid; place-items: center;
@@ -293,6 +319,7 @@ body[data-tod="dusk"] #hint {
   position: absolute; right: var(--t-inset); top: calc(var(--t-inset) + var(--t-unit) * .66);
   display: flex; flex-direction: column; gap: 6px; align-items: stretch; pointer-events: none;
 }
+.t-mini { min-height: 36px; }
 .t-mini {
   pointer-events: auto; min-width: calc(var(--t-unit) * .58);
   padding: calc(var(--t-unit) * .046) calc(var(--t-unit) * .06); border-radius: 9px;
@@ -316,7 +343,7 @@ body.touch-device #race-info { left: 12px; top: 10px; }
 
 /* --- tablet and up: bigger controls, nitro and toggles pulled into thumb reach --- */
 @media (min-width: 860px) and (pointer: coarse) {
-  #touch-ui { --t-unit: 210px; --t-inset: 30px; }
+  body.touch-device, #touch-ui { --t-unit: 210px; --t-inset: 30px; }
 
   /* the top-right corner is unreachable on a two-handed tablet grip */
   .t-nitro {
@@ -335,15 +362,17 @@ body.touch-device #race-info { left: 12px; top: 10px; }
 
 /* --- large tablets: more again, and keep the HUD out of the controls --- */
 @media (min-width: 1180px) and (pointer: coarse) {
-  #touch-ui { --t-unit: 240px; --t-inset: 40px; }
+  body.touch-device, #touch-ui { --t-unit: 240px; --t-inset: 40px; }
   body.touch-device #p1-speed { left: 50%; transform: translateX(-50%); }
 }
 
 /* --- short landscape phones: shrink so the wheel doesn't eat the screen --- */
 @media (max-height: 420px) and (pointer: coarse) {
-  #touch-ui { --t-unit: 124px; --t-inset: 12px; }
+  body.touch-device, #touch-ui { --t-unit: 124px; --t-inset: 12px; }
   body.touch-device #radar { display: none; }
-  body.touch-device #p1-speed { left: auto; right: calc(var(--t-unit) * 1.6); bottom: 12px; }
+  body.touch-device #p1-speed { left: auto; right: calc(var(--t-unit) * 1.6 + 8px); bottom: 12px; padding: 8px 10px; gap: 4px; }
+  body.touch-device .speedbox .val { font-size: 32px; min-width: 54px; }
+  body.touch-device .speedbox .unit { font-size: 12px; letter-spacing: 1px; }
 }
 
 /* ---------- Rotate-to-landscape prompt ---------- */
@@ -360,6 +389,8 @@ body.touch-device #race-info { left: 12px; top: 10px; }
 }
 @keyframes rotateHint { 0%, 40% { transform: rotate(0deg); } 60%, 100% { transform: rotate(-90deg); } }
 body.touch-device.portrait #rotate-prompt { display: flex; }
+body.touch-device.portrait.menu-open #rotate-prompt { display: none; }
+body.touch-device.portrait #touch-ui { visibility: hidden; }
 
 /* ---------- Loading ---------- */
 #loading {

@@ -37,7 +37,7 @@ export class Input {
       this.keys.add(e.code);
     };
     this._onUp = (e) => { this.keys.delete(e.code); };
-    this._onBlur = () => { this.keys.clear(); };
+    this._onBlur = () => this.clear();
 
     window.addEventListener('keydown', this._onDown);
     window.addEventListener('keyup', this._onUp);
@@ -47,6 +47,7 @@ export class Input {
   beginFrame() { this.pressed = this._queued; this._queued = new Set(); }
   down(code) { return !!code && this.keys.has(code); }
   justPressed(code) { return !!code && this.pressed.has(code); }
+  clear() { this.keys.clear(); this.pressed.clear(); this._queued.clear(); }
 
   dispose() {
     window.removeEventListener('keydown', this._onDown);
