@@ -17,11 +17,35 @@ export function asphaltTexture() {
   return t;
 }
 
-export function ribbonBand(track, inner, outer, y, material) {
+// Seamless roughness map for the wet Ultra road: mostly matte asphalt (white = 1.0)
+// with soft dark puddles (~0.12) that become mirrors. Blobs are drawn wrapped across
+// the tile edges so the repeat never shows a seam. Linear data, not sRGB.
+export function puddleTexture() {
+  const S = 256, c = document.createElement('canvas'); c.width = c.height = S;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#e6e6e6'; ctx.fillRect(0, 0, S, S);
+  let seed = 4242;
+  const rnd = () => ((seed = (1664525 * seed + 1013904223) >>> 0) / 4294967296);
+  for (let k = 0; k < 26; k++) {
+    const x = rnd() * S, y = rnd() * S, r = 10 + rnd() * 38, sx = 0.6 + rnd() * 1.6;
+    for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
+      ctx.save(); ctx.translate(x + ox, y + oy); ctx.scale(sx, 1);
+      const g = ctx.createRadialGradient(0, 0, r * 0.25, 0, 0, r);
+      g.addColorStop(0, 'rgba(30,30,30,0.95)'); g.addColorStop(0.6, 'rgba(60,60,60,0.7)'); g.addColorStop(1, 'rgba(60,60,60,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    }
+  }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  return t;
+}
+
+export function ribbonBand(track, inner, outer, y, material, follow = true) {
   const positions = [], indices = [], n = track.waypoints.length;
   for (let i = 0; i < n; i++) {
     const p = track.waypoints[i], normal = track._normals[i];
-    for (const offset of [inner, outer]) positions.push(p.x + normal.nx * offset, y, p.z + normal.nz * offset);
+    const yy = y + (follow && track.heights ? track.heights[i] : 0);
+    for (const offset of [inner, outer]) positions.push(p.x + normal.nx * offset, yy, p.z + normal.nz * offset);
     const a = i * 2, b = ((i + 1) % n) * 2;
     indices.push(a, a + 1, b, a + 1, b + 1, b);
   }
@@ -35,7 +59,7 @@ export function dressRoad(track) {
   const pavement = new THREE.MeshStandardMaterial({ color: 0x515b66, roughness: 0.9 });
   const stripe = new THREE.MeshStandardMaterial({ color: 0xd3dad5, roughness: 0.8 });
   for (const side of [-1, 1]) {
-    ribbonBand(track, side * (half + 0.12), side * (half + 4.2), 0.12, pavement);
+    ribbonBand(track, side * (half + 0.12), side * (half + 4.2), 0.12, pavement, false); // ground-level footpath
     ribbonBand(track, side * (half - 1.3), side * (half - 1.12), 0.052, stripe);
   }
   const postMat = new THREE.MeshStandardMaterial({ color: 0x677887, roughness: 0.4, metalness: 0.7 });
@@ -43,7 +67,7 @@ export function dressRoad(track) {
   const dummy = new THREE.Object3D(); let count = 0;
   for (let i = 0; i < track.waypoints.length; i += 3) for (const side of [-1, 1]) {
     const p = track.waypoints[i], normal = track._normals[i];
-    dummy.position.set(p.x + normal.nx * (half + 0.10) * side, 0.65, p.z + normal.nz * (half + 0.10) * side);
+    dummy.position.set(p.x + normal.nx * (half + 0.10) * side, 0.65 + (track.heights?.[i] || 0), p.z + normal.nz * (half + 0.10) * side);
     dummy.rotation.y = track.poseAt(i).heading; dummy.updateMatrix(); posts.setMatrixAt(count++, dummy.matrix);
   }
   posts.count = count; posts.instanceMatrix.needsUpdate = true; track.group.add(posts);
@@ -56,7 +80,7 @@ export function dressRoad(track) {
     const tex = signTexture(turn > 0 ? '‹ ‹ ‹' : '› › ›', 'CORNER', track.accent);
     const mat = registerGlow(track._glows, new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.65, side: THREE.DoubleSide }), { floor: 0.22 });
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(5, 1.7), mat);
-    sign.position.set(edge.x, 2.4, edge.z); sign.rotation.y = pose.heading + Math.PI; track.group.add(sign);
+    sign.position.set(edge.x, 2.4 + (track.heights?.[i] || 0), edge.z); sign.rotation.y = pose.heading + Math.PI; track.group.add(sign);
   }
   // Starting grid boxes run along the track rather than assuming a straight origin.
   for (let i = 0; i < 4; i++) for (const lane of [-5, 5]) {

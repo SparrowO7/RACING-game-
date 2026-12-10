@@ -9,18 +9,18 @@ const RELEVANT = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'KeyE', 'KeyQ', 'KeyC', 'Space', 'ShiftLeft',
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
   'ShiftRight', 'ControlRight', 'Period', 'Comma', 'Numpad0',
-  'Digit1', 'Digit2', 'Escape',
+  'Digit1', 'Digit2', 'Escape', 'KeyV', 'KeyG',
 ]);
 
 export const SCHEMES = {
   wasd: {
     up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD',
-    handbrake: 'Space', reset: 'KeyR', shiftUp: 'KeyE', shiftDown: 'KeyQ',
+    handbrake: 'Space', reset: 'KeyR', shiftUp: 'KeyE',
     nos: 'ShiftLeft', slowmo: 'KeyC',
   },
   arrows: {
     up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight',
-    handbrake: 'ShiftRight', reset: 'ControlRight', shiftUp: 'Period', shiftDown: 'Comma',
+    handbrake: 'ShiftRight', reset: 'ControlRight', shiftUp: 'Period',
     nos: 'Numpad0', slowmo: null,
   },
 };
@@ -57,7 +57,11 @@ export class Input {
 }
 
 export class HumanController {
-  constructor(input, scheme) { this.input = input; this.scheme = scheme; }
+  // `gear` is a shared settings object ({ autoShift }) owned by Game, so the menu / G key
+  // flips AUTO <-> MANUAL for every human controller at once. No object = automatic.
+  constructor(input, scheme, gear = null) { this.input = input; this.scheme = scheme; this.gear = gear; }
+
+  get autoShift() { return this.gear ? this.gear.autoShift !== false : true; }
 
   get throttle() { return this.input.down(this.scheme.up) ? 1 : 0; }
   get brake() { return this.input.down(this.scheme.down) ? 1 : 0; }
@@ -72,5 +76,5 @@ export class HumanController {
   get slowmo() { return this.input.down(this.scheme.slowmo); }
   get resetPressed() { return this.input.justPressed(this.scheme.reset); }
   get shiftUpPressed() { return this.input.justPressed(this.scheme.shiftUp); }
-  get shiftDownPressed() { return this.input.justPressed(this.scheme.shiftDown); }
+  get shiftDownPressed() { return false; } // down-shifts are always automatic
 }

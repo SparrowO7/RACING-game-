@@ -12,7 +12,10 @@ function softClip(k) {
 }
 
 export class GameAudio {
-  constructor() { this.ctx = null; this.ready = false; this.enabled = true; }
+  constructor() {
+    this.ctx = null; this.ready = false; this.enabled = true;
+    try { this.enabled = localStorage.getItem('nsr.sound') !== 'off'; } catch { /* private mode */ }
+  }
 
   init() {
     if (this.ready) return;
@@ -69,7 +72,11 @@ export class GameAudio {
   }
 
   resume() { if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume(); }
-  setEnabled(v) { this.enabled = v; if (this.master) this.master.gain.value = v ? 0.45 : 0; }
+  setEnabled(v) {
+    this.enabled = !!v;
+    if (this.master) this.master.gain.value = this.enabled ? 0.45 : 0;
+    try { localStorage.setItem('nsr.sound', this.enabled ? 'on' : 'off'); } catch { /* private mode */ }
+  }
 
   // rev: 0..1 within current gear; throttle: 0..1; nos: nitrous engaged
   engine(speedKmh, rev, throttle, nos = false) {

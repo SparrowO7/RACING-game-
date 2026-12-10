@@ -1,6 +1,6 @@
 // Haptic feedback.
 //
-// Thin wrapper over the Vibration API with one job beyond calling it: rate limiting.
+// Thin wrapper over the Vibration API whose main job beyond calling it is rate limiting.
 // Collisions and button presses can fire many times a second, and queuing vibrations
 // back to back turns a phone into a continuous buzz that players switch off. Each
 // pattern has a minimum gap, and a global toggle kills all of it.
@@ -25,17 +25,24 @@ const supported = typeof navigator !== 'undefined' && typeof navigator.vibrate =
 const lastFired = new Map();
 let enabled = true;
 
+// Chrome refuses vibrate() until the page has had a real tap, click or key press, and logs
+// a console intervention for every refused call (a countdown alone makes several). Before
+// that first gesture nothing can be buzzing either, so don't make the call at all.
+// Browsers without the User Activation API fall through and simply try.
+const gestured = () => !navigator.userActivation || navigator.userActivation.hasBeenActive;
+
 export function hapticsSupported() { return supported; }
 
 export function setHaptics(on) {
   enabled = !!on;
-  if (!enabled && supported) navigator.vibrate(0);   // cancel anything in flight
+  if (!enabled && supported && gestured()) navigator.vibrate(0);   // cancel anything in flight
 }
 
 export function haptic(kind, intensity = 1) {
   if (!supported || !enabled) return false;
   const spec = PATTERNS[kind];
   if (!spec) return false;
+  if (!gestured()) return false;   // refused anyway; and don't spend the rate-limit slot
 
   const now = performance.now();
   if (now - (lastFired.get(kind) ?? -Infinity) < spec.gap) return false;

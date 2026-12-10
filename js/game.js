@@ -10,23 +10,28 @@ import * as THREE from 'three';
 import { World } from './world.js';
 import { Track } from './track.js';
 import { Car } from './car.js';
+import { setHeroBody } from './hero-body.js';
 import { ChaseCamera, CAMERA_MODES } from './camera.js';
 import { FullscreenControl } from './fullscreen.js';
 import { Input, HumanController, SCHEMES } from './input.js';
-import { AIController } from './ai.js';
+import { AIController, AI_DIFFICULTY } from './ai.js';
 import { stepVehicle, resolveCarCollisions } from './physics.js';
 import { CARS, carById } from './cars.js';
-import { Race, formatTime } from './race.js';
+import { Race, formatTime, loadBest, saveBest } from './race.js';
 import { MAPS } from './maps.js';
 import { UI } from './ui.js';
 import { TIMES, timeById, detectSystemTime, watchSystemTime } from './timeofday.js';
 import { haptic, setHaptics, hapticsSupported } from './haptics.js';
 import { qualityById, detectQuality, QUALITY_LIST } from './quality.js';
+import { createBloom } from './post.js';
 import { TouchControls, isTouchDevice } from './touch.js';
 import { GameAudio } from './audio.js';
+import { Soundscape } from './ambience.js';
 import { Particles, SkidMarks } from './effects.js';
+import { Rain } from './weather.js';
 import { Minimap } from './minimap.js';
 import { clamp, damp } from './utils.js';
+import { Net } from './net.js';
 
 const P1_COLOR = 0xff2d6b;
 const P2_COLOR = 0x3fa9ff;
@@ -38,10 +43,12 @@ const PHYSICS_STEP = 1 / 120;   // max integration step: keeps fast cars from tu
 
 export class Game {
   constructor(canvas) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    // MSAA lives in the post composer (samples:4); canvas MSAA on top only doubled the cost.
+    this._dynScale = 1; this._ftAvg = 1 / 60; this._ftT = 0;
     this.qualityId = detectQuality();
     const q = qualityById(this.qualityId);
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, q.pixelRatio));
+    this.renderer.setPixelRatio(this._pixelRatio(q));
     this.renderer.shadowMap.enabled = q.shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -51,19 +58,23 @@ export class Game {
     this.world = new World(this.scene, this.qualityId);
     this.input = new Input();
     this.race = new Race();
+    this.race.onLap = (e) => this._onLap(e);
 
     this.audio = new GameAudio();
+    this.soundscape = new Soundscape(this.audio);
     const unlock = () => this.audio.init();
     window.addEventListener('keydown', unlock, { once: true });
     window.addEventListener('pointerdown', unlock, { once: true });
 
     this.particles = new Particles(this.scene, q.particles);
     this.skids = new SkidMarks(this.scene, q.skidMarks);
+    this.rain = new Rain(this.scene);
     this.minimap = new Minimap(document.getElementById('radar-canvas'));
 
     this.players = [];
     this.ais = [];
     this.mode = 'single';
+    this.remote = null; this.netStatus = ''; this.net = new Net(); this._bindNet();
     this.mapIndex = 0;
     this.lapsOverride = null;
     this.totalLaps = MAPS[0].laps;
@@ -88,6 +99,17 @@ export class Game {
       const saved = sessionStorage.getItem('nsr-camera-mode');
       if (CAMERA_MODES.some(m => m.id === saved)) this.cameraMode = saved;
     } catch { /* Storage can be unavailable in private/embedded contexts. */ }
+    // AI difficulty (menu): remembered between visits; NORMAL is the tuned default.
+    this.aiDifficulty = 'normal';
+    try {
+      const d = localStorage.getItem('nsr.difficulty');
+      if (Object.hasOwn(AI_DIFFICULTY, d)) this.aiDifficulty = d;
+    } catch { /* private mode */ }
+    // GEARBOX (menu / G key): MANUAL = up-shift yourself with E (down-shifts are automatic), AUTO = the box shifts for you.
+    this.gearSettings = { autoShift: false };
+    try {
+      if (localStorage.getItem('nsr.gearbox') === 'auto') this.gearSettings.autoShift = true;
+    } catch { /* private mode */ }
     this._finishShown = false;
     this._lastCount = 99;
     this._timeScale = 1;
@@ -139,6 +161,28 @@ export class Game {
     this._loop = this._loop.bind(this);
 
     this.loadMap(0);
+    this._syncBloom();
+  }
+
+  // Bloom is a desktop/medium+ luxury: it adds two full-screen passes plus a mip chain.
+  // Created lazily and torn down when quality drops, so low quality pays nothing.
+  _syncBloom() {
+    const q = qualityById(this.qualityId);
+    const want = !!q.bloom, cinematic = !!q.ultra;
+    if (!want) { this.bloom?.dispose(); this.bloom = null; this._bloomToken = (this._bloomToken || 0) + 1; this._bloomLoading = false; return; }
+    if (this.bloom && this.bloom.cinematic === cinematic) return;
+    if (this._bloomLoading && this._bloomCinematic === cinematic) return;
+    // wrong flavour (Ultra toggled): drop it and build the right one
+    this.bloom?.dispose(); this.bloom = null;
+    const token = this._bloomToken = (this._bloomToken || 0) + 1;
+    this._bloomLoading = true; this._bloomCinematic = cinematic;
+    createBloom(this.renderer, this.scene, { cinematic }).then((b) => {
+      if (token !== this._bloomToken) { b.dispose(); return; }
+      this._bloomLoading = false;
+      this.bloom = b;
+      b.setNight(timeById(this.timeId).nightLevel);
+      this._resize();
+    }).catch((e) => { this._bloomLoading = false; console.warn('bloom unavailable', e); });
   }
 
   // ---------- setup ----------
@@ -146,6 +190,8 @@ export class Game {
   _mk(specId, style, idxOffset, lateral, isPlayer) {
     const car = new Car({ spec: carById(specId), style });
     car.isPlayer = isPlayer;
+    // Hero GLB: full 41k-tri body on player cars, 9k-tri LOD on AI cars (for FPS).
+    setHeroBody(car, isPlayer && !!qualityById(this.qualityId).heroBody);
     car._skidLast = null; car._smokeT = 0; car._wasBraking = false;
     car._hitCd = 0; car._prevStage = undefined; car._handbrake = false;
     car._wasNos = false; car.sb = 100; car.driftScore = 0;
@@ -160,6 +206,7 @@ export class Game {
       this.scene.remove(p.car.group, p.camera.cam); p.car.dispose(); p.camera.dispose();
     }
     for (const a of this.ais) { this.scene.remove(a.car.group); a.car.dispose(); }
+    if (this.remote) { this.scene.remove(this.remote.car.group); this.remote.car.dispose(); this.remote = null; }
     this.players = [];
     this.ais = [];
   }
@@ -168,29 +215,47 @@ export class Game {
     this._removeCars();
     const n = this.track.waypoints.length;
 
-    const p1Control = this.touch || new HumanController(this.input, SCHEMES.wasd);
+    const p1Control = this.touch || new HumanController(this.input, SCHEMES.wasd, this.gearSettings);
 
-    if (this.mode === 'coop') {
+    if (this.mode === 'online') {
+      // Online 1v1: host on the left of the grid, guest on the right.
+      const host = this.net.role !== 'guest';
+      const c1 = this._mk(this.p1Car, this.p1Style, 0, host ? -5 : 5, true);
+      this.players.push({ car: c1, control: p1Control, camera: new ChaseCamera(1, this.cameraMode) });
+      const rc = this._mk(this.remoteCar || CARS[1].id, this.remoteStyle || {}, 0, host ? 5 : -5, false);
+      this.remote = { car: rc, buf: [] };
+      this.dom.hud.classList.remove('coop');
+    } else if (this.mode === 'coop') {
       const c1 = this._mk(this.p1Car, this.p1Style, 0, -5, true);
       const c2 = this._mk(this.p2Car, this.p2Style, 0, 5, true);
       this.players.push({ car: c1, control: p1Control, camera: new ChaseCamera(1, this.cameraMode) });
-      this.players.push({ car: c2, control: new HumanController(this.input, SCHEMES.arrows), camera: new ChaseCamera(1, this.cameraMode) });
+      this.players.push({ car: c2, control: new HumanController(this.input, SCHEMES.arrows, this.gearSettings), camera: new ChaseCamera(1, this.cameraMode) });
       this.dom.hud.classList.add('coop');
     } else {
       const c1 = this._mk(this.p1Car, this.p1Style, 0, -5, true);
       this.players.push({ car: c1, control: p1Control, camera: new ChaseCamera(1, this.cameraMode) });
-      // Grid alongside the player. Each AI carries a gear-shift handicap:
-      // Infinity = never up-shifts (stuck in 1st), 5 s = very late, 2 s = moderate.
+      // Grid alongside the player: three racing-line AIs with their own personalities.
+      const styles = [...CARS];
+      for (let i = styles.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [styles[i], styles[j]] = [styles[j], styles[i]];
+      }
       const grid = [
-        { idxOffset: 0, lateral: 5, shiftDelay: Infinity, car: 'kestrel' },
-        { idxOffset: -3, lateral: -5, shiftDelay: 5, car: 'torrent' },
-        { idxOffset: -3, lateral: 5, shiftDelay: 2, car: 'apex' },
+        { idxOffset: 0, lateral: 5, personality: { aggression: 0.3, consistency: 0.95 } },
+        { idxOffset: -3, lateral: -5, personality: { aggression: 0.6, consistency: 0.85 } },
+        { idxOffset: -3, lateral: 5, personality: { aggression: 0.85, consistency: 0.75 } },
       ];
+      const others = () => this._allCars().map((o) => o.car);
+      const rivals = () => this.players.map((p) => p.car);
       for (let i = 0; i < grid.length; i++) {
         const g = grid[i];
-        const car = this._mk(g.car, { paint: AI_COLORS[i], glow: AI_COLORS[i] }, g.idxOffset, g.lateral, false);
+        const car = this._mk(styles[i].id, {}, g.idxOffset, g.lateral, false);
         const startIdx = ((g.idxOffset % n) + n) % n;
-        this.ais.push({ car, control: new AIController(car, this.track.waypoints, { startIdx, maxThrottle: 0.9, shiftDelay: g.shiftDelay }) });
+        this.ais.push({ car, control: new AIController(car, this.track.waypoints, {
+          startIdx, normals: this.track._normals, width: this.track.width,
+          difficulty: this.aiDifficulty || 'normal', personality: g.personality, others, rivals,
+          peers: () => this.ais.map((a) => a.control),   // running order -> human-like mistakes
+        }) });
       }
       this.dom.hud.classList.remove('coop');
     }
@@ -201,18 +266,24 @@ export class Game {
       p.camera.cam.layers.enable(index + 1); // each split-screen camera sees only its cabin
     }
     for (const a of this.ais) a.car.nightLevel = night;
+    if (this.remote) this.remote.car.nightLevel = night;
   }
 
   _allCars() {
     return [
       ...this.players.map((p) => ({ car: p.car, color: '#ffffff', isPlayer: true })),
       ...this.ais.map((a, i) => ({ car: a.car, color: '#' + AI_COLORS[i].toString(16).padStart(6, '0'), isPlayer: false })),
+      ...(this.remote ? [{ car: this.remote.car, color: '#ff3df0', isPlayer: false }] : []),
     ];
   }
 
   _setupRace() {
     const cars = [...this.players.map((p) => p.car), ...this.ais.map((a) => a.car)];
+    if (this.remote) cars.push(this.remote.car);
     this.race.setup(this.track, this.totalLaps, cars);
+    this.bestLap = loadBest(MAPS[this.mapIndex].name);
+    this._newRecord = false;
+    this._flashLap('');
     this._finishShown = false;
     this._lastCount = 99;
     this.skids?.clear();
@@ -225,7 +296,7 @@ export class Game {
     const m = MAPS[i];
     if (this.track) { this.scene.remove(this.track.group); this.track.dispose(); }
     this.track = new Track({
-      rx: m.rx, rz: m.rz, width: m.width, shape: m.shape, name: m.name, accent: m.accent,
+      rx: m.rx, rz: m.rz, width: m.width, shape: m.shape, name: m.name, accent: m.accent, elev: m.elev,
       lampStep: qualityById(this.qualityId).lampStep,
     });
     this.scene.add(this.track.group);
@@ -237,16 +308,22 @@ export class Game {
     this._setupRace();
     this._resize();
     this.ui?.refresh();
+    this._netConfigChanged();
   }
 
   // Push the current time-of-day preset into the world, the track's glowing props and
   // every car's lights, so one setting drives all of them.
   _applyTime() {
     const preset = timeById(this.timeId);
-    this.world.applyTime(preset, MAPS[this.mapIndex], this.renderer);
-    this.track?.setNightLevel(preset.nightLevel);
+    const ultra = !!qualityById(this.qualityId).ultra;
+    this.world.applyTime(preset, MAPS[this.mapIndex], this.renderer, ultra);
+    const wet = ultra && preset.nightLevel > 0.3;
+    this.track?.setNightLevel(preset.nightLevel, wet);
+    this.rain?.setIntensity(wet ? 1 : 0);
+    this.bloom?.setNight(preset.nightLevel);
     for (const p of this.players) p.car.nightLevel = preset.nightLevel;
     for (const a of this.ais) a.car.nightLevel = preset.nightLevel;
+    if (this.remote) this.remote.car.nightLevel = preset.nightLevel;
     document.body.dataset.tod = preset.id;
   }
 
@@ -270,7 +347,7 @@ export class Game {
     this.qualityId = id;
     const q = qualityById(id);
 
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, q.pixelRatio));
+    this.renderer.setPixelRatio(this._pixelRatio(q));
     this.renderer.shadowMap.enabled = q.shadows;
     this.world.setQuality(id);
 
@@ -280,6 +357,9 @@ export class Game {
     this.skids = new SkidMarks(this.scene, q.skidMarks);
 
     this.loadMap(this.mapIndex);   // rebuilds scenery and the track's lamp density
+    this._syncBloom();
+    this._resize();
+    for (const c of [...(this.players || []), ...(this.ais || [])]) if (c?.car) setHeroBody(c.car, c.car.isPlayer && !!q.heroBody);
   }
 
   setTimeOfDay(id) {
@@ -293,12 +373,14 @@ export class Game {
     }
     this._applyTime();
     this.ui?.refresh();
+    this._netConfigChanged();
   }
 
   setHapticsEnabled(on) { this.hapticsOn = !!on; setHaptics(this.hapticsOn); this.ui?.refresh(); }
 
   setGameMode(mode) {
     if (mode === this.mode) return;
+    if (this.mode === 'online' && mode !== 'online' && this.net.active) { this._leaving = true; this.net.close(); this._leaving = false; this.netStatus = ''; }
     this.mode = mode;
     this._spawnCars();
     this._setupRace();
@@ -309,17 +391,41 @@ export class Game {
   setLaps(n) {
     this.lapsOverride = n;
     this.totalLaps = n;
+    if (this.mode === 'online' && this.net.role === 'guest') { this.ui?.refresh(); return; }
     this.restart();
+    this.ui?.refresh();
+    this._netConfigChanged();
+  }
+
+  // GEARBOX (menu / G key): AUTO or MANUAL for the keyboard players, remembered between visits.
+  // Touch keeps its own on-screen AUTO/MAN button (it defaults to AUTO, thumbs are busy).
+  setGearbox(mode) {
+    const auto = mode === 'auto';
+    this.gearSettings.autoShift = auto;
+    try { localStorage.setItem('nsr.gearbox', auto ? 'auto' : 'manual'); } catch { /* private mode */ }
+    this.ui?.refresh();
+  }
+
+  // AI DIFFICULTY (menu): rivals' pace + how often they slip. Remembered between visits.
+  // Skill is baked into each AI's speed profile, so the grid is respawned (single mode only).
+  setAIDifficulty(id) {
+    if (!Object.hasOwn(AI_DIFFICULTY, id) || id === this.aiDifficulty) return;
+    this.aiDifficulty = id;
+    try { localStorage.setItem('nsr.difficulty', id); } catch { /* private mode */ }
+    if (this.mode === 'single') { this._spawnCars(); this._setupRace(); this._resize(); }
     this.ui?.refresh();
   }
 
   // Garage: pick a vehicle for a player slot. Respawns so the change is immediate.
   setCar(slot, specId) {
     if (slot === 2) this.p2Car = specId; else this.p1Car = specId;
+    const spec = carById(specId), target = slot === 2 ? 'p2Style' : 'p1Style';
+    this[target] = { ...this[target], paint: spec.paint, accent: spec.accent, glow: spec.accent };
     this._spawnCars();
     this._setupRace();
     this._resize();
     this.ui?.refresh();
+    this._netConfigChanged();
   }
 
   // Garage: paint / accent / wheels / underglow. Visual only — never touches the spec,
@@ -331,12 +437,14 @@ export class Game {
     this._setupRace();
     this._resize();
     this.ui?.refresh();
+    this._netConfigChanged();
   }
 
   restart() {
     this.input.clear(); this.touch?.release();
     for (const p of this.players) p.car.reset();
-    for (const a of this.ais) a.car.reset();
+    for (const a of this.ais) { a.car.reset(); a.control.reset?.(); }
+    if (this.remote) { this.remote.car.reset(); this.remote.buf.length = 0; }
     this._setupRace();
     this.ui.hideFinish();
     // Preserve pause: changing lap count from settings must not start a hidden race.
@@ -357,6 +465,13 @@ export class Game {
     this.ui.menu.querySelector('.panel').scrollTop = 0;
   }
 
+  _isFinished(car) {
+    const r = this.race;
+    if (!r) return false;
+    const e = r.entries?.find((x) => x.car === car);
+    return !!(e?.finished || r.phase === 'finished');
+  }
+
   setCameraMode(id) {
     if (!CAMERA_MODES.some(m => m.id === id)) return;
     this.cameraMode = id;
@@ -365,7 +480,11 @@ export class Game {
     this.ui.refresh();
   }
 
-  isSuspended() { return this.paused || this.portraitBlocked || document.hidden; }
+  // Online races never pause: the opponent keeps driving while our menu is open.
+  isSuspended() {
+    if (this.mode === 'online') return this.portraitBlocked;
+    return this.paused || this.portraitBlocked || document.hidden;
+  }
 
   // ---------- loop ----------
   _resize() {
@@ -375,6 +494,7 @@ export class Game {
     document.documentElement.style.setProperty('--game-width', `${w}px`);
     document.documentElement.style.setProperty('--game-height', `${h}px`);
     this.renderer.setSize(w, h);
+    this.bloom?.setSize(w, h);
     const aspect = this.mode === 'coop' ? (w / 2) / h : w / h;
     for (const p of this.players) p.camera.resize(aspect);
   }
@@ -382,19 +502,46 @@ export class Game {
   start() { this.renderer.setAnimationLoop(this._loop); }
   stop() { this.renderer.setAnimationLoop(null); }
 
+  _pixelRatio(q) { return Math.max(0.6, Math.min(devicePixelRatio, q.pixelRatio) * this._dynScale); }
+
+  // Dynamic resolution: if frames are slow for ~1s, render fewer pixels; recover slowly.
+  _autoScale(raw) {
+    this._ftAvg += (raw - this._ftAvg) * 0.05;
+    this._ftT += raw;
+    const slow = this._ftAvg > 1 / 45, fast = this._ftAvg < 1 / 58;
+    if ((slow && this._ftT > 1) || (fast && this._ftT > 4 && this._dynScale < 1)) {
+      this._dynScale = Math.min(1, Math.max(0.5, this._dynScale + (slow ? -0.12 : 0.06)));
+      this._ftT = 0;
+      this.renderer.setPixelRatio(this._pixelRatio(qualityById(this.qualityId)));
+      this._resize();
+    } else if (!slow && !fast) this._ftT = 0;
+  }
+
   _loop() {
-    let raw = Math.min(this.clock.getDelta(), 1 / 30);
+    const frameDt = this.clock.getDelta();
+    if (!this.isSuspended() && !document.hidden) this._autoScale(Math.min(frameDt, 0.1));
+    let raw = Math.min(frameDt, 1 / 20);
     this.input.beginFrame();
 
     if (this.input.justPressed('Escape')) this.ui.toggle();
-    if (this.input.justPressed('Digit1')) this.setGameMode('single');
-    if (this.input.justPressed('Digit2')) this.setGameMode('coop');
+    if (this.mode !== 'online' && this.input.justPressed('Digit1')) this.setGameMode('single');
+    if (this.mode !== 'online' && this.input.justPressed('Digit2')) this.setGameMode('coop');
+    if (this.input.justPressed('KeyV')) this.setCameraMode(ChaseCamera.nextMode(this.cameraMode));
+    if (this.input.justPressed('KeyG')) this.setGearbox(this.gearSettings.autoShift ? 'manual' : 'auto');
 
     if (!this.isSuspended()) this._update(raw);
     // Settings preview is visual only; no race/AI/physics advances while paused.
     const cameraDt = this.isSuspended() ? raw : raw * this._timeScale;
-    for (const p of this.players) p.camera.update(p.car, cameraDt, p.car.nosActive && !this.isSuspended());
+    for (const p of this.players) p.camera.update(p.car, cameraDt, p.car.nosActive && !this.isSuspended(), this._isFinished(p.car));
+    this.rain?.update(cameraDt);
     this._render();
+    const suspended = this.isSuspended();
+    this.soundscape?.update({
+      district: MAPS[this.mapIndex].district,
+      time: this.timeId,
+      racing: !suspended && this.race.phase === 'racing',
+      speed: suspended ? 0 : this.players[0]?.car.speedKmh,
+    });
   }
 
   _update(raw) {
@@ -421,14 +568,13 @@ export class Game {
       // them inside the substep loop below would fire a single key press several times.
       for (const p of this.players) {
         const c = p.control, car = p.car;
-        // Touch defaults to an automatic box: a sixth on-screen button for shifting is
-        // one too many on a phone, and the player can switch it to manual in the HUD.
-        if (c.autoShift) {
-          if (car.canShiftUp()) { car.shiftUp(); this.audio.shift(); haptic('shift'); }
-          else if (car.canShiftDown()) { car.shiftDown(); this.audio.shift(); haptic('shift'); }
-        }
+        // Down-shifts are always automatic. Up-shifts: AUTO does them itself; MANUAL holds
+        // the car on the limiter at the gear's top until E is pressed — except under nitrous,
+        // where the box keeps climbing so the boost is never wasted against the limiter.
+        const manual = c.autoShift === false;
+        if ((!manual || car.nosActive) && car.canShiftUp()) { car.shiftUp(); this.audio.shift(); haptic('shift'); }
+        else if (car.canShiftDown()) { car.shiftDown(); this.audio.shift(); haptic('shift'); }
         if (c.shiftUpPressed && car.shiftUp()) { this.audio.shift(); haptic('shift'); }
-        if (c.shiftDownPressed && car.shiftDown()) { this.audio.shift(); haptic('shift'); }
         if (c.resetPressed) car.reset();
         car._handbrake = c.handbrake;
         car._braking = c.brake > 0;
@@ -469,6 +615,7 @@ export class Game {
       this.audio.engine(0, 0, 0, false);
     }
 
+    if (this.mode === 'online') { this._netTick(raw); this._updateRemote(raw); }
     this.world.update(dt);
     this.particles.update(dt);
     this._updateHud();
@@ -508,8 +655,8 @@ export class Game {
 
     if (car.drifting && car.speed > 6) {
       if (!car._skidLast || Math.hypot(car.position.x - car._skidLast.x, car.position.z - car._skidLast.z) > 0.55) {
-        this.skids.add(rearX + rx * 1.02, rearZ + rz * 1.02, car.heading);
-        this.skids.add(rearX - rx * 1.02, rearZ - rz * 1.02, car.heading);
+        this.skids.add(rearX + rx * 1.02, rearZ + rz * 1.02, car.heading, car.position.y);
+        this.skids.add(rearX - rx * 1.02, rearZ - rz * 1.02, car.heading, car.position.y);
         car._skidLast = { x: car.position.x, z: car.position.z };
       }
     }
@@ -533,6 +680,15 @@ export class Game {
           color: 0x66ccff, opacity: 0.8, life: 0.2, scale: 0.3, grow: 0.7,
           vx: -fx * 7, vy: 0.5, vz: -fz * 7,
         });
+        // white-hot core and a longer violet afterglow trail
+        this.particles.emit(car.position.x - fx * 2.3 + rx * side, 0.33, car.position.z - fz * 2.3 + rz * side, {
+          color: 0xeef8ff, opacity: 0.95, life: 0.08, scale: 0.18, grow: 0.4,
+          vx: -fx * 9, vy: 0.2, vz: -fz * 9,
+        });
+        if (Math.random() < 0.5) this.particles.emit(car.position.x - fx * 2.6 + rx * side, 0.4, car.position.z - fz * 2.6 + rz * side, {
+          color: 0xb066ff, opacity: 0.28, life: 0.35, scale: 0.22, grow: 0.9,
+          vx: -fx * 3 + (Math.random() - 0.5), vy: 0.7, vz: -fz * 3 + (Math.random() - 0.5),
+        });
       }
     }
   }
@@ -553,12 +709,16 @@ export class Game {
     }
   }
 
-  _shiftPrompt(el, car) {
+  _shiftPrompt(el, car, control) {
     if (!el) return;
-    const up = car.canShiftUp(), down = car.canShiftDown();
-    el.classList.toggle('show', up || down);
-    el.classList.toggle('down', down && !up);
-    el.textContent = (down && !up) ? 'SHIFT ↓' : 'SHIFT ↑';
+    // Only nag in MANUAL: in AUTO the box shifts by itself.
+    // Down-shifts are automatic and nitrous up-shifts by itself, so the only prompt is
+    // "press your up-shift key now".
+    const manual = control?.autoShift === false;
+    const up = manual && !car.nosActive && car.canShiftUp();
+    el.classList.toggle('show', up);
+    const key = control instanceof TouchControls ? 'GEAR ▲' : (control === this.players[1]?.control ? '.' : 'E');
+    if (el.textContent !== key) el.textContent = key;
   }
 
   // One fixed physics substep: integrate every car, resolve car-to-car contacts against
@@ -597,6 +757,7 @@ export class Game {
   // a camera kick and a thud for whichever player was involved.
   _resolveContacts() {
     const all = [...this.players.map((p) => p.car), ...this.ais.map((a) => a.car)];
+    if (this.remote) all.push(this.remote.car);
     const contacts = resolveCarCollisions(all);
     if (!contacts.length) return;
 
@@ -619,16 +780,16 @@ export class Game {
     const p1 = this.players[0];
     if (p1) {
       this.dom.p1speed.textContent = Math.round(p1.car.speedKmh);
-      this.dom.p1gear.textContent = 'G' + (p1.car.gear + 1);
-      this._shiftPrompt(this.dom.p1shift, p1.car);
+      this.dom.p1gear.textContent = 'G' + (p1.car.gear + 1) + (p1.control?.autoShift !== false ? ' A' : ' M');
+      this._shiftPrompt(this.dom.p1shift, p1.car, p1.control);
       this.dom.p1nos.style.width = p1.car.nos + '%';
       this.dom.p1box.classList.toggle('nos-active', p1.car.nosActive);
     }
     if (this.mode === 'coop' && this.players[1]) {
       const p2 = this.players[1];
       this.dom.p2speed.textContent = Math.round(p2.car.speedKmh);
-      this.dom.p2gear.textContent = 'G' + (p2.car.gear + 1);
-      this._shiftPrompt(this.dom.p2shift, p2.car);
+      this.dom.p2gear.textContent = 'G' + (p2.car.gear + 1) + (p2.control?.autoShift !== false ? ' A' : ' M');
+      this._shiftPrompt(this.dom.p2shift, p2.car, p2.control);
       this.dom.p2nos.style.width = p2.car.nos + '%';
       this.dom.p2box.classList.toggle('nos-active', p2.car.nosActive);
     }
@@ -652,6 +813,8 @@ export class Game {
       }
     }
     this.dom.time.textContent = formatTime(this.race.time);
+    const best = document.getElementById('best');
+    if (best) best.textContent = this.bestLap ? formatTime(this.bestLap) : '--:--';
 
     const cd = this.dom.countdown;
     if (this.race.phase === 'countdown') {
@@ -666,8 +829,38 @@ export class Game {
 
     if (this.dom.speedLines) {
       const sp = p1 ? p1.car.speedKmh : 0;
-      this.dom.speedLines.classList.toggle('show', sp > 170 || (p1 && p1.car.nosActive));
+      const nos = !!(p1 && p1.car.nosActive);
+      const spd = Math.max(nos ? 0.85 : 0, Math.min(1, (sp - 140) / 120));
+      if (Math.abs(spd - (this._spdFx ?? -1)) > 0.02) { this._spdFx = spd; this.dom.speedLines.style?.setProperty?.('--spd', spd.toFixed(2)); }
+      this.dom.speedLines.classList.toggle('show', sp > 170 || nos);
+      this.dom.speedLines.classList.toggle('nos', nos);
     }
+    if (this.bloom?.cinematic) {
+      const sp = p1 ? p1.car.speedKmh : 0;
+      this.bloom.setSpeed(Math.max(0, Math.min(1, (sp - 60) / 220)), !!(p1 && p1.car.nosActive));
+    }
+  }
+
+  _onLap(e) {
+    const record = !this.bestLap || e.lastLap < this.bestLap;
+    if (record) {
+      this.bestLap = e.lastLap;
+      this._newRecord = true;
+      saveBest(MAPS[this.mapIndex].name, e.lastLap);
+    }
+    if (this.mode === 'online') this.net.send({ t: 'lap', lap: e.lap });
+    const who = this.mode === 'coop' ? (e.car === this.players[0].car ? 'P1 · ' : 'P2 · ') : '';
+    this._flashLap(who + (record ? 'NEW BEST ' : 'LAP ') + formatTime(e.lastLap), record);
+  }
+
+  _flashLap(text, record = false) {
+    const el = document.getElementById('lap-flash');
+    if (!el) return;
+    clearTimeout(this._flashTimer);
+    el.textContent = text;
+    el.classList.toggle('record', record);
+    el.classList.toggle('show', !!text);
+    if (text) this._flashTimer = setTimeout(() => el.classList.remove('show'), 2500);
   }
 
   _showFinish() {
@@ -675,23 +868,197 @@ export class Game {
     haptic('finish');
     const w = this.race.winner;
     let html;
-    if (this.mode === 'coop') {
+    if (this.mode === 'online') {
+      const me = this.race.entryOf(this.players[0].car);
+      const pos = this.race.positionOf(this.players[0].car);
+      this.net.send({ t: 'finish', time: me?.time ?? w?.time });
+      html = `<div class="kicker">ONLINE 1v1</div><h2 class="place p${pos}">${pos === 1 ? 'YOU WIN' : 'OPPONENT WINS'}</h2>`;
+      html += `<p>Time <b>${formatTime(me?.time ?? w?.time)}</b>`;
+    } else if (this.mode === 'coop') {
       const which = w.car === this.players[0].car ? 'PLAYER 1' : 'PLAYER 2';
-      html = `<h2>${which} WINS</h2><p>${formatTime(w.time)}</p>`;
+      html = `<div class="kicker">RACE OVER</div><h2>${which} WINS</h2>`;
+      html += `<p>Time <b>${formatTime(w.time)}</b>`;
     } else {
       const pos = this.race.positionOf(this.players[0].car);
       const place = ['1st', '2nd', '3rd', '4th'][pos - 1] || pos + 'th';
-      html = `<h2>FINISHED · ${place}</h2><p>Time ${formatTime(w.time)}</p>`;
+      html = `<div class="kicker">FINISHED</div><h2 class="place p${pos}">${place}</h2>`;
+      html += `<p>Time <b>${formatTime(w.time)}</b>`;
     }
+    html += ` · Best lap <b>${formatTime(w?.bestLap)}</b>${this._newRecord ? ' · <span class="rec">NEW RECORD</span>' : ''}`
+      + ` · Track record <b>${formatTime(this.bestLap)}</b></p>`;
     this.ui.showFinish(html);
+  }
+
+  // ---------- online 1v1 (PeerJS) ----------
+  async hostOnline() {
+    try {
+      this.netStatus = 'Creating room…'; this.ui?.refresh();
+      const code = await this.net.host();
+      this.netStatus = `Room code: ${code} — waiting for opponent…`;
+    } catch (err) { this.netStatus = 'Could not create room: ' + (err?.message || err); }
+    this.ui?.refresh();
+  }
+
+  async joinOnline(code) {
+    code = String(code || '').trim().toUpperCase();
+    if (!code) { this.netStatus = 'Enter a room code'; this.ui?.refresh(); return; }
+    try {
+      this.netStatus = `Joining ${code}…`; this.ui?.refresh();
+      await this.net.join(code);
+    } catch (err) { this.netStatus = 'Could not join: ' + (err?.message || err); }
+    this.ui?.refresh();
+  }
+
+  leaveOnline() {
+    this._leaving = true;
+    this.net.close();
+    this._leaving = false;
+    this.netStatus = '';
+    if (this.mode === 'online') this.setGameMode('single');
+    this.ui?.refresh();
+  }
+
+  _sendConfig() {
+    this.net.send({ t: 'config', mapIndex: this.mapIndex, laps: this.totalLaps, timeId: this.timeId, car: this.p1Car, style: this.p1Style });
+  }
+
+  // Host owns map / laps / time; either side may change its own car.
+  _netConfigChanged() {
+    if (this.mode !== 'online' || !this.net.connected || this._applyingNet) return;
+    if (this.net.role === 'host') { this._sendConfig(); this.net.send({ t: 'start' }); this._netRestart(); }
+    else this.net.send({ t: 'hello', car: this.p1Car, style: this.p1Style });
+  }
+
+  _netRestart() {
+    this._applyingNet = true;
+    try { this.restart(); } finally { this._applyingNet = false; }
+    this.ui?.close?.();
+  }
+
+  _bindNet() {
+    const n = this.net;
+    n.on('connect', (role) => {
+      this.netStatus = role === 'host' ? 'Opponent connected — starting…' : 'Connected — waiting for host…';
+      if (role === 'guest') n.send({ t: 'hello', car: this.p1Car, style: this.p1Style });
+      this.ui?.refresh();
+    });
+    n.on('hello', (m) => {
+      if (n.role !== 'host') return;
+      this.remoteCar = m.car; this.remoteStyle = m.style || {};
+      this._applyingNet = true;
+      try {
+        if (this.mode !== 'online') this.setGameMode('online');
+        else { this._spawnCars(); this._setupRace(); this._resize(); }
+      } finally { this._applyingNet = false; }
+      this._sendConfig();
+      n.send({ t: 'start' });
+      this._netRestart();
+      this.netStatus = 'Online 1v1 — you are HOST';
+      this.ui?.refresh();
+    });
+    n.on('config', (m) => {
+      if (n.role !== 'guest') return;
+      this._applyingNet = true;
+      try {
+        this.remoteCar = m.car; this.remoteStyle = m.style || {};
+        this.lapsOverride = m.laps; this.totalLaps = m.laps;
+        if (m.timeId && m.timeId !== this.timeId) { this.timeAuto = false; this.timeId = m.timeId; }
+        this.mode = 'online';
+        this.loadMap(m.mapIndex);
+      } finally { this._applyingNet = false; }
+      this.netStatus = 'Online 1v1 — you are GUEST';
+      this.ui?.refresh();
+    });
+    n.on('start', () => { if (n.role === 'guest') this._netRestart(); });
+    n.on('again', () => {
+      if (n.role !== 'host') return;
+      n.send({ t: 'start' }); this._netRestart();
+    });
+    n.on('state', (m) => {
+      if (!this.remote) return;
+      m.rt = performance.now();
+      const b = this.remote.buf;
+      b.push(m);
+      if (b.length > 30) b.shift();
+    });
+    n.on('lap', (m) => { if (m.lap > 1) this._flashLap('OPPONENT · LAP ' + m.lap); });
+    n.on('finish', () => {
+      if (!this.remote) return;
+      const e = this.race.entryOf(this.remote.car);
+      if (e && !e.finished) { e.finished = true; e.finishOrder = ++this.race.finishedCount; }
+      if (!this._finishShown) this._flashLap('OPPONENT FINISHED');
+    });
+    n.on('disconnect', () => {
+      if (this._leaving) return;
+      this._flashLap('OPPONENT LEFT');
+      if (this.mode === 'online') this.setGameMode('single');
+      this.netStatus = 'Opponent left — host a new room or join again.';
+      this.ui?.refresh();
+    });
+    n.on('error', (err) => {
+      this.netStatus = 'Network error: ' + (err?.type || err?.message || err);
+      this.ui?.refresh();
+    });
+  }
+
+  // Restart button in online mode: guest asks the host, host restarts both.
+  requestRematch() {
+    if (this.mode !== 'online' || !this.net.connected) { this.restart(); return; }
+    if (this.net.role === 'host') { this.net.send({ t: 'start' }); this._netRestart(); }
+    else this.net.send({ t: 'again' });
+  }
+
+  _netTick(raw) {
+    if (!this.net.connected) return;
+    this._netAcc = (this._netAcc || 0) + raw;
+    if (this._netAcc < 0.05) return;
+    this._netAcc = 0;
+    const c = this.players[0]?.car;
+    if (!c) return;
+    const r = (v) => Math.round(v * 100) / 100;
+    this.net.send({
+      t: 'state', x: r(c.position.x), y: r(c.position.y), z: r(c.position.z),
+      h: r(c.heading), s: r(c.steer), f: r(c.fwdSpeed), l: r(c.latSpeed), k: Math.round(c.speedKmh),
+      n: c.nosActive ? 1 : 0, d: c.drifting ? 1 : 0, b: c._braking ? 1 : 0,
+    });
+  }
+
+  // Render the opponent ~100 ms in the past, interpolating between two snapshots.
+  _updateRemote(dt) {
+    const R = this.remote;
+    if (!R || !R.buf.length) return;
+    const car = R.car, b = R.buf;
+    const t = performance.now() - 100;
+    while (b.length > 2 && b[1].rt <= t) b.shift();
+    let a = b[0], z = b[1] || b[0];
+    let k = z.rt > a.rt ? clamp((t - a.rt) / (z.rt - a.rt), 0, 1) : 1;
+    if (t < a.rt) k = 0;
+    const lerp = (p, q) => p + (q - p) * k;
+    car.position.set(lerp(a.x, z.x), lerp(a.y, z.y), lerp(a.z, z.z));
+    let dh = z.h - a.h;
+    dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+    car.heading = a.h + dh * k;
+    car.steer = lerp(a.s, z.s);
+    car.fwdSpeed = lerp(a.f, z.f); car.latSpeed = lerp(a.l, z.l);
+    car.speed = Math.hypot(car.fwdSpeed, car.latSpeed);
+    car.speedKmh = lerp(a.k, z.k);
+    car.slipAngle = Math.atan2(Math.abs(car.latSpeed), Math.max(1, Math.abs(car.fwdSpeed)));
+    car.nosActive = !!z.n; car.drifting = !!z.d; car._braking = !!z.b;
+    car.syncVisuals(dt);
+    this._carEffects(car, dt);
   }
 
   _render() {
     const w = this._viewWidth ?? innerWidth, h = this._viewHeight ?? innerHeight, r = this.renderer;
+    const split = this.mode === 'coop' && this.players.length === 2;
+    const post = !split && this.bloom;
     const renderPlayer = (p) => {
       const visible = p.car.group.visible;
       if (p.camera.hideCarBody) p.car.group.visible = false;
-      try { r.render(this.scene, p.camera.cam); }
+      try {
+        if (post) post.render(p.camera.cam);
+        else r.render(this.scene, p.camera.cam);
+      }
       finally { p.car.group.visible = visible; }
     };
     if (this.mode === 'coop' && this.players.length === 2) {

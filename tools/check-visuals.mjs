@@ -1,4 +1,5 @@
 // Geometry/lifecycle smoke checks. Canvas is stubbed: this does NOT validate pixels.
+import { usesClassicBody } from '../js/vehicle-design.js';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { CARS, WHEELS, DEFAULT_SPEC } from '../js/cars.js';
@@ -36,17 +37,24 @@ function checkGeometry(root) {
 }
 for (const spec of [...CARS, DEFAULT_SPEC]) for (const wheel of WHEELS) {
   const car = new Car({ spec, style: { wheels: wheel.id, glow: 0x22e3ff } });
-  assert.equal(car._wheels.length, 4); assert.equal(car._frontPivots.length, 2);
+  const hover = spec.body.profile === 'hover';
+  // The classic model (Kestrel R) keeps separate wheel/brake groups, so it gets a bigger budget.
+  const classic = usesClassicBody(spec), MESH_BUDGET = classic ? 30 : 8, TRI_BUDGET = classic ? 20000 : 4000;
+  assert.equal(car._wheels.length, hover ? 0 : 4); assert.equal(car._frontPivots.length, hover ? 0 : 2);
   car.fwdSpeed = 20; car.steer = 0.3; car.syncVisuals(0.1);
   assert(car._wheels.every(w => w.rotation.x !== 0));
   assert(car._frontPivots.every(p => p.rotation.y === 0.3));
   const meshes = checkGeometry(car.group);
-  assert(meshes < 80, `car draw budget exceeded: ${meshes}`);
+  assert(meshes <= MESH_BUDGET, `car draw budget exceeded: ${meshes}`);
+  let triangles = 0;
+  car.group.traverse(o => { if(o.geometry) triangles += (o.geometry.index?.count ?? o.geometry.attributes.position.count)/3 * (o.isInstancedMesh ? o.count : 1); });
+  assert(triangles < TRI_BUDGET, `car triangle budget exceeded: ${triangles}`);
+  if(wheel === WHEELS[0]) console.log(`${spec.name}: ${triangles} triangles / ${meshes} draw calls`);
   let disposed = 0;
   car._disposables.forEach(r => r.addEventListener('dispose', () => disposed++));
   const count = car._disposables.length; car.dispose(); assert.equal(disposed, count);
 }
-console.log('PASS  all 5 cars + fallback / 4 wheel styles: geometry, steering, spin, disposal, <80 meshes');
+console.log('PASS  all 5 cars + fallback / 4 wheel styles: geometry, steering, spin, disposal, <=8 meshes / <4000 triangles (classic Kestrel R: <=30 / <20000)');
 for (const quality of ['low', 'medium', 'high']) {
   const scene = new THREE.Scene(), world = new World(scene, quality);
   for (const map of MAPS) {

@@ -15,3 +15,13 @@ Thumbs.db
 # stray local notes
 port.txt.txt
 *.log
+
+# local task backups / scratch
+.task*-backups/
+backup_task*/
+ASTRA_BRIEF*.md
+
+# Blender working files + render previews (the shipped GLBs are committed)
+assets/*.blend
+assets/*.blend1
+assets/preview_*.png

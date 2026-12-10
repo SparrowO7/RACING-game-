@@ -5,16 +5,15 @@
 // Performance fields are multipliers around a 1.0 baseline (except topSpeedKmh), which
 // keeps the handling model single-sourced: tune the model in physics.js, tune the cars here.
 //
-// Gear caps are derived from topSpeedKmh by GEAR_FRACTIONS so every car has four usable
-// gears without hand-written tables. The baseline 250 km/h car lands on 60 / 110 / 175 /
-// 250, matching the gearing the game shipped with.
+// Gear speeds correspond to the 7600 rpm limiter. Top gear has headroom above
+// rated speed so aero drag and wheel force determine the steady top speed.
 
-export const GEAR_FRACTIONS = [0.24, 0.44, 0.70, 1.0];
-export const SHIFT_POINT = 0.82; // fraction of a gear's own cap where the up-shift unlocks
+export const GEAR_FRACTIONS = [0.24, 0.38, 0.54, 0.72, 0.90, 1.12];
+export const SHIFT_POINT = 0.88; // fraction of a gear's own cap where the up-shift unlocks
 
 // Gear table for a given top speed. accel falls off in the taller gears.
 export function gearsFor(topSpeedKmh, accelScale = 1) {
-  const baseAccel = [11, 8.5, 6.5, 4.5];
+  const baseAccel = [7.0, 6.0, 5.1, 4.2, 3.4, 2.8];
   return GEAR_FRACTIONS.map((f, i) => {
     const max = topSpeedKmh * f;
     return {
@@ -27,7 +26,7 @@ export function gearsFor(topSpeedKmh, accelScale = 1) {
 
 // 0..10 bars for the garage, derived from the same numbers the physics uses so the
 // display can never drift from how the car actually drives. Each stat is mapped across
-// the range the catalogue actually spans — a flat scale compressed every car onto the
+// the range the catalogue actually spans â€” a flat scale compressed every car onto the
 // same bar and made genuinely different cars look identical.
 const STAT_RANGES = {
   topSpeedKmh: [215, 300],
@@ -69,22 +68,23 @@ export const DEFAULT_SPEC = {
 
 export const CARS = [
   {
-    id: 'vector',
-    name: 'Vector GT',
+    id: 'vector', massKg: 1300,
+    name: 'Vector Zero',
     class: 'Balanced',
-    blurb: 'Even-handed coupé. Good everywhere, best place to learn the drift.',
+    blurb: 'Hover concept. Balanced handling beneath a wheel-free neon silhouette.',
     topSpeedKmh: 250,
     accelScale: 1.0, gripScale: 1.0, steerScale: 1.0, nosPower: 1.0, driftiness: 1.0,
     paint: 0xff2d6b, accent: 0x22e3ff,
     body: {
-      profile: 'coupe',
+      profile: 'hover',
       length: 4.5, width: 1.94, rideHeight: 0.52, cabinLen: 1.95, cabinHeight: 0.44,
       wing: 'tall', scoop: true, canards: true, wheelR: 0.46, trackWidth: 1.02,
     },
   },
   {
-    id: 'kestrel',
+    id: 'kestrel', massKg: 1150,
     name: 'Kestrel R',
+    look: 'classic',   // uses the classic procedural model (vehicle-classic.js)
     class: 'Grip',
     blurb: 'Light and pointy. Highest cornering grip, modest top end.',
     topSpeedKmh: 228,
@@ -92,15 +92,15 @@ export const CARS = [
     paint: 0x8aff6b, accent: 0xffffff,
     body: {
       profile: 'hatch',
-      length: 4.0, width: 1.84, rideHeight: 0.50, cabinLen: 2.1, cabinHeight: 0.52,
+      length: 3.5, width: 1.74, rideHeight: 0.50, cabinLen: 2.1, cabinHeight: 0.52,
       wing: 'ducktail', scoop: false, canards: false, wheelR: 0.42, trackWidth: 0.96,
     },
   },
   {
-    id: 'torrent',
+    id: 'torrent', massKg: 1550,
     name: 'Torrent V8',
     class: 'Muscle',
-    blurb: 'Huge thrust, lazy grip. Oversteers on power — hold it with the throttle.',
+    blurb: 'Huge thrust, lazy grip. Oversteers on power â€” hold it with the throttle.',
     topSpeedKmh: 262,
     accelScale: 1.25, gripScale: 0.86, steerScale: 0.86, nosPower: 1.15, driftiness: 1.35,
     paint: 0xffd23f, accent: 0xff2d95,
@@ -111,7 +111,7 @@ export const CARS = [
     },
   },
   {
-    id: 'apex',
+    id: 'apex', massKg: 1350,
     name: 'Apex Wedge',
     class: 'Top speed',
     blurb: 'Low, wide, aero-led. Fastest in a straight line, needs smooth hands.',
@@ -125,16 +125,16 @@ export const CARS = [
     },
   },
   {
-    id: 'drifter',
-    name: 'Tandem S',
+    id: 'drifter', massKg: 1250,
+    name: 'Tandem RX',
     class: 'Drift',
-    blurb: 'Built to slide. Loose rear, huge counter-steer lock, endless smoke.',
+    blurb: 'Raised rally special. Loose rear and huge counter-steer lock for long slides.',
     topSpeedKmh: 238,
     accelScale: 1.05, gripScale: 0.92, steerScale: 1.25, nosPower: 0.95, driftiness: 1.6,
     paint: 0xffffff, accent: 0xff2d95,
     body: {
-      profile: 'coupe',
-      length: 4.4, width: 1.9, rideHeight: 0.48, cabinLen: 1.9, cabinHeight: 0.42,
+      profile: 'rally',
+      length: 4.4, width: 1.9, rideHeight: 0.72, cabinLen: 1.9, cabinHeight: 0.42,
       wing: 'tall', scoop: false, canards: true, wheelR: 0.45, trackWidth: 1.0,
     },
   },

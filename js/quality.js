@@ -23,7 +23,8 @@ export const QUALITY = {
     particles: 36,
     skidMarks: 90,
     lampStep: 16,         // street lamps along the circuit
-    fogScale: 0.65,       // pull the far plane in so less has to be drawn
+    fogScale: 0.65,
+    bloom: false,         // post-processing glow on lights and neon       // pull the far plane in so less has to be drawn
   },
   medium: {
     id: 'medium',
@@ -39,11 +40,12 @@ export const QUALITY = {
     skidMarks: 170,
     lampStep: 13,
     fogScale: 0.85,
+    bloom: true,
   },
   high: {
     id: 'high',
     name: 'High',
-    pixelRatio: 2,
+    pixelRatio: 1.5,
     shadows: true,
     shadowMap: 2048,
     skyline: 80,
@@ -54,10 +56,32 @@ export const QUALITY = {
     skidMarks: 260,
     lampStep: 11,
     fogScale: 1,
+    bloom: true,
+    heroBody: true,
+  },
+  // Laptop/desktop only: everything in High plus the cinematic layer — a wet, reflective
+  // road, a brighter reflection environment, colour grading, vignette and speed blur.
+  ultra: {
+    id: 'ultra',
+    name: 'Ultra',
+    pixelRatio: 1.75,
+    shadows: true,
+    shadowMap: 2048,
+    skyline: 100,
+    stars: 900,
+    treeStep: 2,
+    towerStep: 6,
+    particles: 120,
+    skidMarks: 320,
+    lampStep: 9,
+    fogScale: 1,
+    bloom: true,
+    heroBody: true,
+    ultra: true,
   },
 };
 
-export const QUALITY_LIST = [QUALITY.low, QUALITY.medium, QUALITY.high];
+export const QUALITY_LIST = [QUALITY.low, QUALITY.medium, QUALITY.high, QUALITY.ultra];
 
 export function qualityById(id) { return QUALITY[id] || QUALITY.high; }
 

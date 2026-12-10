@@ -32,7 +32,7 @@ export class Car {
     this.yawRate = 0;
     this.speed = 0; this.speedKmh = 0; this.fwdSpeed = 0; this.latSpeed = 0;
     this.slipAngle = 0; this.drifting = false; this.driftHard = false;
-    this.gear = 0;
+    this.gear = 0; this.rpm = 900; this.longAccel = 0; this.frontLoad = 1; this.rearLoad = 1;
     this.nos = 100; this.nosActive = false;
     this.surfaceGrip = 1;
     this.nightLevel = 1;      // 1 = night: lights and underglow at full strength
@@ -58,7 +58,7 @@ export class Car {
     this.steer = 0; this.yawRate = 0;
     this.speed = 0; this.speedKmh = 0; this.fwdSpeed = 0; this.latSpeed = 0;
     this.slipAngle = 0; this.drifting = false; this.driftHard = false;
-    this.gear = 0; this.nos = 100; this.nosActive = false;
+    this.gear = 0; this.rpm = 900; this.longAccel = 0; this.frontLoad = 1; this.rearLoad = 1; this.nos = 100; this.nosActive = false;
     this.surfaceGrip = 1;
     this._roll = 0; this._pitch = 0;
     this.syncVisuals(0);
@@ -76,10 +76,7 @@ export class Car {
 
   // Rev fraction within the current gear — drives the engine note and any tacho.
   rev() {
-    const g = this.gear;
-    const floor = g === 0 ? 0 : this.gears[g - 1].max;
-    const ceil = this.gears[g].max;
-    return Math.max(0, Math.min(1, (this.speedKmh - floor) / (ceil - floor || 1)));
+    return Math.max(0, Math.min(1, ((this.rpm || 900) - 900) / 6700));
   }
 
   syncVisuals(dt) {
@@ -93,12 +90,13 @@ export class Car {
       this._pitch = damp(this._pitch, pitchTarget, 6, dt);
     } else { this._roll = rollTarget; this._pitch = pitchTarget; }
     this.body.rotation.z = this._roll;
-    this.body.rotation.x = this._pitch;
+    this.body.rotation.x = this._pitch - (this._slope || 0);   // nose follows the road grade
 
     for (const pivot of this._frontPivots) pivot.rotation.y = this.steer;
     const spin = (this.fwdSpeed * dt) / this._wheelR;
     for (const w of this._wheels) w.rotation.x -= spin;
     for (const r of this._rims) r.rotation.x -= spin;
+    this._updateWheelInstances?.();
 
     // Lights read differently by time of day: tail lamps stay legible under braking even
     // in sunlight (they are a gameplay signal), while the decorative underglow all but
@@ -107,6 +105,9 @@ export class Car {
     const braking = this._braking && this.fwdSpeed > 1;
     this.tailMat.emissiveIntensity = braking ? 2.8 : (0.25 + 0.85 * n);
     this.headMat.emissiveIntensity = 0.3 + 1.3 * n;
+    if (this.headHaloMat) this.headHaloMat.opacity = 0.55 * n;
+    if (this.beamMat) this.beamMat.opacity = 0.42 * n * n;
+    if (this.tailHaloMat) this.tailHaloMat.opacity = braking ? 0.8 : 0.4 * n;
     if (this.glowMat) {
       const base = this.nosActive ? 0.7 : (this.drifting ? 0.5 : 0.35);
       this.glowMat.opacity = base * (0.08 + 0.92 * n);
@@ -115,6 +116,7 @@ export class Car {
 
   // Release the geometry and materials this car created (called when swapping cars/maps).
   dispose() {
+    this._disposed = true;
     for (const d of this._disposables) d.dispose?.();
     this._disposables.length = 0;
   }

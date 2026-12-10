@@ -42,3 +42,21 @@ if (fs.existsSync(LICENSE_SRC)) {
 
 const kb = (fs.statSync(OUT).size / 1024).toFixed(0);
 console.log(`vendored three r${rev} -> vendor/three.module.js (${kb} KB)`);
+
+// Post-processing addons (bloom). They import the bare specifier 'three', which the
+// import map resolves to vendor/three.module.js, so they are copied verbatim with their
+// relative layout (postprocessing/ + shaders/) intact.
+const ADDONS = [
+  'postprocessing/EffectComposer.js', 'postprocessing/RenderPass.js',
+  'postprocessing/UnrealBloomPass.js', 'postprocessing/OutputPass.js',
+  'postprocessing/Pass.js', 'postprocessing/ShaderPass.js', 'postprocessing/MaskPass.js',
+  'shaders/CopyShader.js', 'shaders/LuminosityHighPassShader.js', 'shaders/OutputShader.js',
+  'loaders/GLTFLoader.js', 'utils/BufferGeometryUtils.js',
+];
+const ADDON_SRC = path.join(ROOT, 'node_modules', 'three', 'examples', 'jsm');
+for (const rel of ADDONS) {
+  const to = path.join(OUT_DIR, 'addons', rel);
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.copyFileSync(path.join(ADDON_SRC, rel), to);
+}
+console.log(`vendored ${ADDONS.length} post-processing addons -> vendor/addons/`);

@@ -58,7 +58,9 @@ if (human && touch) {
   if (missingHuman.length) fail('HumanController', 'missing ' + missingHuman.join(', '));
   if (missingTouch.length) fail('TouchControls', 'missing ' + missingTouch.join(', '));
 
-  const drift = [...human].filter((m) => !touch.has(m));
+  // a plain field (this.autoShift = ...) satisfies a HumanController getter too
+  const touchFields = new Set([...touchSrc.matchAll(/this\.([A-Za-z0-9_$]+)\s*=[^=]/g)].map((m) => m[1]));
+  const drift = [...human].filter((m) => !touch.has(m) && !touchFields.has(m));
   if (drift.length) fail('interface drift', 'TouchControls lacks ' + drift.join(', '));
 
   if (!missingHuman.length && !missingTouch.length && !drift.length) {

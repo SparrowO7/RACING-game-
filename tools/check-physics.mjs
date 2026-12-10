@@ -4,7 +4,10 @@
 //
 // Run: node tools/check-physics.mjs
 
-import { stepVehicle, resolveCarCollisions, CAR } from '../js/physics.js';
+import { stepVehicle, resolveCarCollisions, CAR, tyreForce } from '../js/physics.js';
+import { AIController } from '../js/ai.js';
+import { MAPS } from '../js/maps.js';
+import { controlPoints, splineLoop } from '../js/trackgeom.js';
 import { CARS, carById, gearsFor } from '../js/cars.js';
 
 let failures = 0;
@@ -126,8 +129,8 @@ function run(car, inp, seconds, dt = 1 / 60, autoShift = true) {
   const car = makeCar();
   run(car, input({ throttle: 1 }), 9);
   run(car, input({ throttle: 1, steer: 1 }), 1.5);
-  check('full lock at speed breaks traction', car.slipAngle > 0.17,
-    `slip ${(car.slipAngle * 57.3).toFixed(0)} deg at ${car.speedKmh.toFixed(0)} km/h`);
+  check('full lock saturates at least one axle', Math.max(Math.abs(car.frontSlip), Math.abs(car.rearSlip)) > 7 * Math.PI / 180,
+    `front ${(car.frontSlip * 57.3).toFixed(1)}, rear ${(car.rearSlip * 57.3).toFixed(1)} deg`);
 }
 
 // --- 6. handbrake breaks traction, and grip recovers afterwards ---
@@ -311,6 +314,95 @@ function run(car, inp, seconds, dt = 1 / 60, autoShift = true) {
     check('a pile-up resolves without NaN', finite);
     check('a pile-up stops overlapping', worst > 1.6, `closest pair ${worst.toFixed(2)}m`);
   }
+}
+
+// Task 1 acceptance: drivetrain, tyre falloff, load transfer and momentum.
+{
+  const car = makeCar();
+  let time = 0;
+  while (car.speedKmh < 100 && time < 10) {
+    run(car, input({ throttle: 1 }), 1 / 120, 1 / 120);
+    time += 1 / 120;
+  }
+  check('baseline 0-100 in 4-6 seconds', time >= 4 && time <= 6, `${time.toFixed(2)} s`);
+  check('acceleration loads rear axle', car.rearLoad > car.frontLoad);
+  run(car, input({ brake: 1 }), 0.3, 1 / 120);   // load transfer is lagged like a suspension
+  check('braking loads front axle', car.frontLoad > car.rearLoad);
+  check('tyre grip peaks at seven degrees then falls',
+    tyreForce(7 * Math.PI / 180, 1) > tyreForce(3 * Math.PI / 180, 1) &&
+    tyreForce(7 * Math.PI / 180, 1) > tyreForce(18 * Math.PI / 180, 1));
+  run(car, input({ throttle: 1 }), 180, 1 / 120);
+  check('top speed settles near spec through resistance', Math.abs(car.speedKmh - car.spec.topSpeedKmh) < 3,
+    `${car.speedKmh.toFixed(1)} km/h`);
+  car.vel.z = 100; car.vel.x = 0; car.heading = 0;
+  stepVehicle(car, input(), 1 / 120);
+  check('overspeed decays without hard clamp', car.speed > 99 && car.speed < 100);
+  const light = makeCar(), heavy = makeCar();
+  light.spec = { ...light.spec, massKg: 1000 };
+  heavy.spec = { ...heavy.spec, massKg: 2000 };
+  heavy.position.z = 4; light.vel.z = 30;
+  resolveCarCollisions([light, heavy]);
+  check('unequal mass collision conserves momentum', Math.abs(1000 * light.vel.z + 2000 * heavy.vel.z - 30000) < 0.01);
+  // 30 m/s closing = full-strength crash: restitution 0.2 + 0.3 = 0.5
+  check('hard collision bounces with restitution 0.5', Math.abs(heavy.vel.z - light.vel.z - 15) < 0.01);
+  check('head-on hit gives no spin', Math.abs(light.yawRate || 0) < 1e-6 && Math.abs(heavy.yawRate || 0) < 1e-6);
+  const softA = makeCar(), softB = makeCar();
+  softB.position.z = 4; softA.vel.z = 5;
+  resolveCarCollisions([softA, softB]);
+  check('gentle nudge stays soft (restitution 0.25)', Math.abs(softB.vel.z - softA.vel.z - 1.25) < 0.01);
+  const hitA = makeCar(), hitB = makeCar();
+  hitB.position.z = 4; hitB.position.x = 1.2; hitA.vel.z = 30;
+  resolveCarCollisions([hitA, hitB]);
+  check('off-centre crash spins both cars', Math.abs(hitA.yawRate || 0) > 0.3 && Math.abs(hitB.yawRate || 0) > 0.3,
+    `${(hitA.yawRate || 0).toFixed(2)} / ${(hitB.yawRate || 0).toFixed(2)} rad/s`);
+  const points = Array.from({ length: 180 }, (_, i) => {
+    const a = i * Math.PI * 2 / 180;
+    return { x: 70 * Math.sin(a), z: 70 * Math.cos(a) };
+  });
+  const aiCar = makeCar();
+  aiCar.position.z = 70; aiCar.heading = Math.PI / 2;
+  const ai = new AIController(aiCar, points);
+  let worstError = 0;
+  for (let i = 0; i < 120 * 45; i++) {
+    ai.update(1 / 120);
+    stepVehicle(aiCar, ai, 1 / 120);
+    worstError = Math.max(worstError, Math.abs(Math.hypot(aiCar.position.x, aiCar.position.z) - 70));
+  }
+  check('AI follows a curved circuit', worstError < 10 && aiCar.speed > 10, `max line error ${worstError.toFixed(2)} m`);
+  const stopped = makeCar();
+  stopped.position.z = 30;
+  const fast = makeCar('apex');
+  fast.vel.z = fast.spec.topSpeedKmh / 3.6;
+  let crossed = false, contact = false;
+  for (let i = 0; i < 120; i++) {
+    stepVehicle(fast, input(), 1 / 120);
+    stepVehicle(stopped, input(), 1 / 120);
+    const hits = resolveCarCollisions([fast, stopped]);
+    contact = contact || hits.length > 0;
+    crossed ||= fast.position.z > stopped.position.z;
+  }
+  check('top-speed impact is detected without tunnelling', contact && !crossed);
+}
+
+for (const map of MAPS) {
+  const points = splineLoop(controlPoints(map.shape, map.rx, map.rz), 6).points;
+  const car = makeCar();
+  car.position.x = points[0].x; car.position.z = points[0].z;
+  car.heading = Math.atan2(points[1].x - points[0].x, points[1].z - points[0].z);
+  const ai = new AIController(car, points);
+  let maxError = 0, laps = 0, previousIndex = ai.idx;
+  for (let i = 0; i < 120 * 120; i++) {
+    ai.update(1 / 120);
+    if (ai.idx < previousIndex && previousIndex - ai.idx > points.length / 2) laps++;
+    previousIndex = ai.idx;
+    stepVehicle(car, ai, 1 / 120);
+    if (i % 12 === 0) {
+      const error = Math.min(...points.map(p => Math.hypot(p.x - car.position.x, p.z - car.position.z)));
+      maxError = Math.max(maxError, error);
+    }
+  }
+  check(`AI completes ${map.name}`, laps >= 1 && maxError < map.width / 2 - 1,
+    `${laps} laps, max centreline distance ${maxError.toFixed(2)} m`);
 }
 
 console.log(failures ? `\n${failures} failure(s)` : '\nAll physics checks passed');

@@ -10,6 +10,16 @@ export function formatTime(t) {
   return `${String(m).padStart(2, '0')}:${s.toFixed(1).padStart(4, '0')}`;
 }
 
+// Best lap per circuit, kept between sessions. Storage can be unavailable (Node checks,
+// private browsing), in which case records simply don't persist.
+const bestKey = (map) => `nsr.bestLap.${map}`;
+export function loadBest(map) {
+  try { return Number(localStorage.getItem(bestKey(map))) || 0; } catch { return 0; }
+}
+export function saveBest(map, t) {
+  try { localStorage.setItem(bestKey(map), String(t)); } catch {}
+}
+
 export class Race {
   constructor() {
     this.phase = 'countdown';
@@ -28,7 +38,7 @@ export class Race {
     this.n = track.waypoints.length;
     const n = this.n;
     this.gates = [Math.floor(n * 0.25), Math.floor(n * 0.5), Math.floor(n * 0.75)];
-    this.entries = cars.map((car) => ({ car, lap: 0, stage: 0, wpIndex: 0, finished: false, time: 0, finishOrder: 0 }));
+    this.entries = cars.map((car) => ({ car, lap: 0, stage: 0, wpIndex: 0, finished: false, time: 0, finishOrder: 0, lapStart: 0, lastLap: 0, bestLap: 0 }));
     this.phase = 'countdown';
     this.countdown = 3.0;
     this.time = 0;
@@ -60,6 +70,10 @@ export class Race {
         } else {
           e.stage = 0;
           e.lap++;
+          e.lastLap = this.time - e.lapStart;
+          e.lapStart = this.time;
+          if (!e.bestLap || e.lastLap < e.bestLap) e.bestLap = e.lastLap;
+          if (e.car.isPlayer) this.onLap?.(e);
           if (e.lap >= this.totalLaps) {
             e.finished = true;
             e.time = this.time;

@@ -21,9 +21,11 @@
     <div class="pill"><span>LAP</span> <b id="lap">1</b><small>/<i id="laps">3</i></small></div>
     <div class="pill"><span>POS</span> <b id="pos">1</b><small>/<i id="cars">4</i></small></div>
     <div class="pill time"><span>TIME</span> <b id="time">00:00.0</b></div>
+    <div class="pill time"><span>BEST</span> <b id="best">--:--</b></div>
   </div>
 
   <div id="countdown"></div>
+  <div id="lap-flash"></div>
   <div id="drift-meter"><b id="drift-text">DRIFT</b></div>
 
   <!-- radar: circuit with your car locked pointing up -->
@@ -32,13 +34,13 @@
   <div class="speedbox" id="p1-speed">
     <em class="tag">P1</em><b class="val">0</b><i class="unit">KM/H</i>
     <span class="gear" id="p1-gear">G1</span>
-    <span class="shift" id="p1-shift">SHIFT ↑</span>
+    <span class="shift" id="p1-shift">E</span>
     <div class="nos"><div class="nos-fill" id="p1-nos"></div></div>
   </div>
   <div class="speedbox" id="p2-speed">
     <em class="tag">P2</em><b class="val">0</b><i class="unit">KM/H</i>
     <span class="gear" id="p2-gear">G1</span>
-    <span class="shift" id="p2-shift">SHIFT ↑</span>
+    <span class="shift" id="p2-shift">.</span>
     <div class="nos"><div class="nos-fill" id="p2-nos"></div></div>
   </div>
 
@@ -73,6 +75,23 @@
 
     <h2>MODE</h2>
     <div class="row"><button data-mode="single">SINGLE · vs 3 AI</button><button data-mode="coop">2-PLAYER · SPLIT</button></div>
+    <div class="online-lobby" id="online-lobby">
+      <div class="row">
+        <button data-act="host">ONLINE · HOST ROOM</button>
+        <input id="room-code" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false" aria-label="Room code">
+        <button data-act="join">JOIN</button>
+        <button data-act="leave" class="leave">LEAVE</button>
+      </div>
+      <p class="net-status" id="net-status" aria-live="polite"></p>
+    </div>
+
+    <h2>AI DIFFICULTY</h2>
+    <div class="row difficulty" role="group" aria-label="AI difficulty"></div>
+    <p class="tip" id="difficulty-tip"></p>
+
+    <h2>GEARBOX</h2>
+    <div class="row gearbox" role="group" aria-label="Gearbox"></div>
+    <p class="tip">MANUAL: press E to shift up when it flashes (P2: .), down-shifts are automatic · AUTO: the box shifts for you · press G in a race to switch</p>
 
     <h2>LAPS</h2>
     <div class="row laps-row">
@@ -94,9 +113,23 @@
       <button data-haptics="off">VIBRATION OFF</button>
     </div>
 
+    <h2>SOUND</h2>
+    <div class="row sound-row"><button data-sound="toggle" aria-pressed="true">SOUND: ON · MUTE ALL</button></div>
+    <div class="row">
+      <button data-music="auto">MUSIC AUTO</button>
+      <button data-music="chill">CHILL</button>
+      <button data-music="race">RACE</button>
+      <button data-music="off">MUSIC OFF</button>
+    </div>
+    <div class="row sound-row">
+      <button data-nature="on">NATURE ON</button>
+      <button data-nature="off">NATURE OFF</button>
+    </div>
+
     <h2>GARAGE</h2>
     <div class="garage">
-      <div class="row cars"></div>
+      <div class="row cars" aria-label="Choose your car"></div>
+          <div id="garage-preview" role="img" aria-label="Selected car preview"><span>Select a car to preview its style</span></div>
       <p class="car-blurb" id="car-blurb"></p>
       <div class="stats" id="car-stats"></div>
       <div class="swatch-group"><span>PAINT</span><div class="swatches paints"></div></div>
@@ -109,28 +142,30 @@
 
     <div id="info-panel" class="hidden">
       <h3>How to play</h3>
-      <p>Finish the laps ahead of the pack. Tap the handbrake to swing the tail out, then hold the slide with counter-steer and throttle — grip builds back as the slip angle comes down. Shift up to unlock more speed, and save nitrous for the straights.</p>
+      <p>Finish the laps ahead of the pack. Tap the handbrake to swing the tail out, then hold the slide with counter-steer and throttle — grip builds back as the slip angle comes down. Tight corner? Lift off W while steering and the nose tucks in; press W again and the tail steps out to swing it round further. Mix lift and throttle to turn the car through an L. In MANUAL, shift up to unlock more speed. Save nitrous for the straights.</p>
       <table>
         <tr><th>Action</th><th>Player 1</th><th>Player 2</th></tr>
         <tr><td>Drive / steer</td><td>W A S D</td><td>Arrow keys</td></tr>
         <tr><td>Handbrake (drift)</td><td>Space</td><td>Right-Shift</td></tr>
         <tr><td>Nitrous</td><td>Left-Shift</td><td>Numpad 0</td></tr>
         <tr><td>Slow-mo</td><td>C</td><td>—</td></tr>
-        <tr><td>Gear up / down</td><td>E / Q</td><td>. / ,</td></tr>
+        <tr><td>Gear up (manual)</td><td>E</td><td>.</td></tr>
+        <tr><td>Gearbox AUTO / MANUAL</td><td>G</td><td>G</td></tr>
         <tr><td>Reset car</td><td>R</td><td>Right-Ctrl</td></tr>
       </table>
-      <p class="gears">Gears &nbsp; <b>G1</b> ≤60 &nbsp; <b>G2</b> ≤110 &nbsp; <b>G3</b> ≤175 &nbsp; <b>G4</b> ≤250 km/h</p>
+      <p class="gears">Gears &nbsp; <b>G1</b> ≤60 &nbsp; <b>G2</b> ≤110 &nbsp; <b>G3</b> ≤175 &nbsp; <b>G4</b> ≤250 km/h &nbsp;·&nbsp; HUD shows <b>A</b> (auto) or <b>M</b> (manual)</p>
     </div>
 
-    <p class="tip">ESC resumes · changing mode, laps or map restarts the race · keys 1 / 2 switch mode</p>
+    <p class="tip">ESC resumes · changing mode, laps, map or AI difficulty restarts the race · keys 1 / 2 switch mode</p>
   </div>
 </div>
 
 <!-- finish result -->
 <div id="finish" class="hidden">
-  <div class="panel">
-    <div class="result"></div>
-    <div class="row"><button data-act="restart">⟲ RESTART</button><button data-act="menu">☰ MENU</button></div>
+  <div class="finish-top"><div class="result"></div></div>
+  <div class="finish-bottom">
+    <div class="play-again">TOUCH OR CLICK ANYWHERE TO PLAY AGAIN</div>
+    <button data-act="menu">☰ MENU</button>
   </div>
 </div>
 

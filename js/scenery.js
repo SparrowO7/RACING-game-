@@ -13,6 +13,8 @@ export function buildDistrict(group, track, theme, quality, glows) {
   const rock = [material(0x8d5947), material(0xb57654), material(0x613f39)];
   const glow = registerGlow(glows, new THREE.MeshStandardMaterial({ color: theme.accent, emissive: theme.accent, emissiveIntensity: 1.3 }), { floor: 0.16 });
   const warm = registerGlow(glows, new THREE.MeshStandardMaterial({ color: 0xffdca7, emissive: 0xffc078, emissiveIntensity: 1.2 }), { floor: 0.10 });
+  const tail = registerGlow(glows, new THREE.MeshStandardMaterial({ color: 0x55080c, emissive: 0xff2030, emissiveIntensity: 1.6 }), { floor: 0.12 });
+  const tyre = material(0x15171b, 0.9, 0.0);
   const batches = new Map();
   const dummy = new THREE.Object3D();
   const addBox = (mat, x, y, z, w, h, d, angle = 0) => {
@@ -29,6 +31,18 @@ export function buildDistrict(group, track, theme, quality, glows) {
   const local = (a, mat, x, y, z, w, h, d) => {
     const c = Math.cos(a.angle), s = Math.sin(a.angle);
     addBox(mat, a.x + x * c + z * s, y, a.z - x * s + z * c, w, h, d, a.angle);
+  };
+  // Kerbside parked cars: three boxes plus tail lights, all folded into the shared batches.
+  const parked = (a, x, z, color, flip) => {
+    const c = Math.cos(a.angle), s = Math.sin(a.angle);
+    const wx = a.x + x * c + z * s, wz = a.z - x * s + z * c;
+    if (track.distanceTo(wx, wz) < track.width / 2 + 3.2) return;
+    const d = flip ? -1 : 1;
+    local(a, tyre, x, 0.34, z, 3.9, 0.62, 1.7);
+    local(a, color, x, 0.72, z, 4.3, 0.55, 1.86);
+    local(a, glass, x - 0.15 * d, 1.22, z, 2.2, 0.5, 1.62);
+    local(a, color, x - 0.15 * d, 1.5, z, 2.0, 0.07, 1.55);
+    local(a, tail, x - 2.16 * d, 0.82, z, 0.06, 0.16, 1.5);
   };
   const sign = (a, title, subtitle, width = 12, height = 4, y = 7) => {
     const canvas = document.createElement('canvas'); canvas.width = 768; canvas.height = 256;
@@ -59,6 +73,8 @@ export function buildDistrict(group, track, theme, quality, glows) {
       }
       local(a, glow, 0, 4.5, 3.7, 11, 0.10, 0.20);
       local(a, metal, 0, 4.1, 4.1, 13, 0.20, 1.2);
+      if (quality.id !== 'low' && random() < 0.75) parked(a, -3.2 + random() * 2, 8.4, colors[(i + 1) % 4], random() < 0.5);
+      if (quality.id !== 'low' && random() < 0.45) parked(a, 3.6, 8.4, [pale, metal, colors[(i + 3) % 4]][i % 3], random() < 0.5);
       if (i % 5 === 0) {
         const s = Math.sin(a.angle), c = Math.cos(a.angle);
         sign({x: a.x + s * 3.72, z: a.z + c * 3.72, angle: a.angle}, ['AFTER HOURS', 'MOTOR WORKS', 'PORT / 09', 'NIGHT MARKET', 'FUEL & CO.'][i / 5 % 5], 'OPEN LATE  /  STREET DIVISION', 9, 2.5, h - 1);
@@ -85,17 +101,25 @@ export function buildDistrict(group, track, theme, quality, glows) {
       }
     }
   } else if (district === 'canyon') {
+    // One InstancedMesh per rock strata layer: 3 draw calls instead of ~174.
     const geometry = new THREE.CylinderGeometry(0.65, 1, 1, 7, 1);
+    const mesas = [[], [], []], dummy = new THREE.Object3D();
     for (let i = 0; i < 58; i++) {
       const a = anchor(i / 58, track.width / 2 + 24 + random() * 30, 17);
       if (!a) continue;
       const height = 16 + random() * 45, width = 9 + random() * 8;
       for (let layer = 0; layer < 3; layer++) {
-        const m = new THREE.Mesh(geometry, rock[layer]);
-        m.position.set(a.x, height * (layer + 0.5) / 3, a.z); m.rotation.y = i * 0.8;
-        m.scale.set(width * (1 - layer * 0.16), height / 3, width * (1 - layer * 0.12));
-        m.castShadow = true; m.receiveShadow = true; group.add(m);
+        dummy.position.set(a.x, height * (layer + 0.5) / 3, a.z); dummy.rotation.set(0, i * 0.8, 0);
+        dummy.scale.set(width * (1 - layer * 0.16), height / 3, width * (1 - layer * 0.12));
+        dummy.updateMatrix(); mesas[layer].push(dummy.matrix.clone());
       }
+    }
+    for (let layer = 0; layer < 3; layer++) {
+      if (!mesas[layer].length) continue;
+      const im = new THREE.InstancedMesh(geometry, rock[layer], mesas[layer].length);
+      mesas[layer].forEach((m, k) => im.setMatrixAt(k, m));
+      im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere();
+      im.castShadow = true; im.receiveShadow = true; group.add(im);
     }
     const a = anchor(0.1, track.width / 2 + 25, 12);
     if (a) { a.angle += Math.PI / 2; sign(a, 'RED ROCK PASS', 'ELEV. 2048 M   /   SECTOR 03', 17, 5, 8); }
@@ -162,7 +186,7 @@ export function buildDistrict(group, track, theme, quality, glows) {
     group.add(inst);
   }
   // Unused palette entries never reach the scene's disposal traversal.
-  for (const mat of [concrete, metal, pale, glass, wood, gold, ...colors, ...rock, glow, warm]) {
+  for (const mat of [concrete, metal, pale, glass, wood, gold, ...colors, ...rock, glow, warm, tail, tyre]) {
     if (!batches.has(mat) && !group.getObjectsByProperty('material', mat).length) mat.dispose();
   }
 }

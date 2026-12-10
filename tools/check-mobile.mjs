@@ -61,6 +61,19 @@ const { Input, HumanController, SCHEMES } = await import('../js/input.js');
 const { Game } = await import('../js/game.js');
 const { UI } = await import('../js/ui.js');
 const { Car } = await import('../js/car.js');
+const { Track } = await import('../js/track.js');
+const wallTrack = { width: 24, waypoints: [{ x: 0, z: 0 }], _normals: [{ nx: 1, nz: 0 }], _nearestIdx: () => 0 };
+const wallCar = { position: { x: 11, z: 0 }, vel: { x: 20, z: 60 } };
+Track.prototype.constrain.call(wallTrack, wallCar);
+assert.equal(wallCar.position.x, 10.5);
+assert.equal(wallCar.vel.x, 0);
+assert(wallCar.vel.z > 0 && wallCar.vel.z < 60, 'wall contact removes tangent speed through friction');
+const rpmCar = new Car();
+rpmCar.rpm = 900; assert.equal(rpmCar.rev(), 0);
+rpmCar.rpm = 7600; assert.equal(rpmCar.rev(), 1);
+rpmCar.reset(); assert.equal(rpmCar.rpm, 900);
+rpmCar.dispose();
+console.log('PASS wall collision friction, RPM audio mapping and reset');
 const { ChaseCamera } = await import('../js/camera.js');
 const { FullscreenControl } = await import('../js/fullscreen.js');
 
@@ -145,6 +158,32 @@ game.portraitBlocked = true; const before = game.race.countdown; game._loop(); a
 game.portraitBlocked = false; doc.hidden = true; game._loop(); doc.hidden = false; assert.equal(game.race.countdown, before);
 assert.equal(Game.prototype.isSuspended.call({ paused: true }), true);
 console.log('PASS menu: repeated countdown pause/resume, active race, lap settings, lap completion, results, exit/start, portrait and hidden-page suspension');
+
+{ // AI difficulty: the real setAIDifficulty on a stub game, with a fake localStorage we can inspect.
+  const saved = new Map(), calls = [];
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const useStorage = (value) => Object.defineProperty(globalThis, 'localStorage', { configurable: true, writable: true, value });
+  useStorage({ setItem: (k, v) => saved.set(k, String(v)), getItem: (k) => saved.get(k) ?? null });
+  const fake = { aiDifficulty: 'normal', mode: 'single', ui: { refresh: () => calls.push('refresh') },
+    _spawnCars: () => calls.push('spawn'), _setupRace: () => calls.push('setup'), _resize: () => calls.push('resize') };
+  const set = (id) => Game.prototype.setAIDifficulty.call(fake, id);
+  set('hard');
+  assert.equal(fake.aiDifficulty, 'hard'); assert.equal(saved.get('nsr.difficulty'), 'hard');
+  assert.deepEqual(calls, ['spawn', 'setup', 'resize', 'refresh'], 'SINGLE: a new difficulty respawns the grid');
+  calls.length = 0;
+  for (const bad of ['hard', 'toString', '__proto__', 'HARD', 'bogus', undefined, null]) set(bad);
+  assert.equal(fake.aiDifficulty, 'hard'); assert.equal(saved.get('nsr.difficulty'), 'hard');
+  assert.deepEqual(calls, [], 'same or unknown ids are ignored');
+  fake.mode = 'coop'; set('easy');
+  assert.equal(fake.aiDifficulty, 'easy'); assert.equal(saved.get('nsr.difficulty'), 'easy');
+  assert.deepEqual(calls, ['refresh'], 'COOP: no AI rivals, so no respawn');
+  useStorage({ setItem() { throw new Error('quota'); }, getItem: () => null });
+  calls.length = 0; fake.mode = 'single'; set('normal');
+  assert.equal(fake.aiDifficulty, 'normal');
+  assert.deepEqual(calls, ['spawn', 'setup', 'resize', 'refresh'], 'a storage failure must not block the change');
+  if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage); else delete globalThis.localStorage;
+  console.log('PASS difficulty: setAIDifficulty validates ids, saves the choice, survives storage errors, respawns only in SINGLE');
+}
 
 const sizes = [];
 game.renderer = { setSize: (...args) => sizes.push(args) };

@@ -123,7 +123,6 @@ export class TouchControls {
         <button class="t-mini t-gear" data-btn="gearToggle">AUTO</button>
         <button class="t-mini" data-btn="reset">RESET</button>
         <button class="t-mini t-shift-up" data-btn="shiftUp" hidden>GEAR ▲</button>
-        <button class="t-mini t-shift-down" data-btn="shiftDown" hidden>GEAR ▼</button>
       </div>
 
       <div class="t-pedals">
@@ -138,7 +137,6 @@ export class TouchControls {
     this._invertBtn = document.getElementById('invert-tilt');
     this._calibrateBtn = document.getElementById('center-tilt');
     this._shiftUpBtn = root.querySelector('.t-shift-up');
-    this._shiftDownBtn = root.querySelector('.t-shift-down');
     return root;
   }
 
@@ -330,7 +328,6 @@ export class TouchControls {
     this._gearBtn.textContent = on ? 'AUTO' : 'MAN';
     this._gearBtn.classList.toggle('manual', !on);
     this._shiftUpBtn.hidden = on;
-    this._shiftDownBtn.hidden = on;
   }
 
   calibrateTilt() { this._tiltZero = null; this._tiltSteer = 0; this._setSteer(0); }

@@ -7,11 +7,12 @@
 //   2. no two distant points come closer than the full track width (sections overlapping)
 //   3. corner radius stays drivable (a hairpin tighter than the car can turn is unfair)
 //   4. sample spacing is uniform (physics, kerbs and dashes all assume it)
+//   6. elevation ramps stay gentle (<= 12% grade) and the start line sits at ground level
 //
 // Run: node tools/check-tracks.mjs
 
 import { MAPS } from '../js/maps.js';
-import { controlPoints, splineLoop, loopNormals, loopBounds } from '../js/trackgeom.js';
+import { controlPoints, splineLoop, loopNormals, loopBounds, elevationProfile } from '../js/trackgeom.js';
 
 function segmentsCross(a1, a2, b1, b2) {
   const d = (p, q, r) => (q.x - p.x) * (r.z - p.z) - (q.z - p.z) * (r.x - p.x);
@@ -91,12 +92,27 @@ for (const m of MAPS) {
   const nrm = normals[mid], p = points[mid];
   if (p.x * nrm.nx + p.z * nrm.nz > 0) problems.push('normals point outward (scenery would be placed on the road)');
 
+  // 6. elevation: gentle ramps, flat start (cars spawn at y = 0)
+  let maxGrade = 0, maxH = 0;
+  if (m.elev) {
+    const h = elevationProfile(n, m.elev);
+    for (let i = 0; i < n; i++) {
+      const a = points[i], b = points[(i + 1) % n];
+      const g = Math.abs(h[(i + 1) % n] - h[i]) / Math.hypot(b.x - a.x, b.z - a.z);
+      if (g > maxGrade) maxGrade = g;
+      if (h[i] > maxH) maxH = h[i];
+    }
+    if (maxGrade > 0.12) problems.push(`ramp grade ${(maxGrade * 100).toFixed(1)}% is too steep`);
+    if (Math.abs(h[0]) > 0.01) problems.push(`start line is raised ${h[0].toFixed(2)}m`);
+  }
+
   const ok = problems.length === 0;
   if (!ok) failures++;
   console.log(
     `${ok ? 'PASS' : 'FAIL'}  ${m.name.padEnd(20)} ` +
     `${Math.round(length)}m  ${n} pts  minR ${minR === Infinity ? '-' : minR.toFixed(0) + 'm'}  ` +
     `extent ${bounds.extent.x.toFixed(0)}x${bounds.extent.z.toFixed(0)}` +
+    (m.elev ? `  elev ${maxH.toFixed(1)}m @${(maxGrade * 100).toFixed(1)}%` : '') +
     (ok ? '' : '\n      -> ' + problems.join('; '))
   );
 }

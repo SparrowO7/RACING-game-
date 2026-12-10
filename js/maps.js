@@ -12,6 +12,8 @@ export const MAPS = [
     name: 'Dockside Circuit', district: 'harbor',
     rx: 200, rz: 135, width: 24, laps: 3,
     sky: 0x141d3e, accent: 0x22e3ff, ground: 0x12162c, infield: 'plaza', palms: false,
+    // flyover over the hairpin approach: climb on the straight, drop through the esses
+    elev: [[0, 0], [0.12, 0], [0.24, 4], [0.36, 4], [0.48, 0], [1, 0]],
     // long right-hand straight, hairpin at turn 3, esses on the back section
     shape: [
       [0, 1.00], [22, 1.00], [45, 0.96],
@@ -39,6 +41,8 @@ export const MAPS = [
     name: 'Canyon Run', district: 'canyon',
     rx: 162, rz: 120, width: 22, laps: 4,
     sky: 0x1c1026, accent: 0xffb347, ground: 0x1a1118, infield: 'industrial', palms: false,
+    // canyon climb: a long ramp up to a ridge section and back down
+    elev: [[0, 0], [0.2, 0], [0.35, 4.5], [0.5, 4.5], [0.65, 0], [1, 0]],
     // tight and relentless: a corner every few seconds. Radius swings are kept modest and
     // spread over wider angles — a sharper zigzag produced ~9 m hairpins, tighter than the
     // car can carry any speed through (tools/check-tracks.mjs rejects those).
@@ -53,6 +57,8 @@ export const MAPS = [
     name: 'Grand Circuit', district: 'downtown',
     rx: 255, rz: 175, width: 26, laps: 2,
     sky: 0x120e30, accent: 0xff2d95, ground: 0x14102a, infield: 'towers', palms: false,
+    // elevated expressway on the back straight
+    elev: [[0, 0], [0.4, 0], [0.5, 5], [0.68, 5], [0.8, 0], [1, 0]],
     // the long one: three big straights joined by fast loaded corners
     shape: [
       [0, 1.00], [25, 1.00], [50, 1.00], [72, 0.86],

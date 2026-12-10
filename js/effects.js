@@ -106,9 +106,9 @@ export class SkidMarks {
     this._s = new THREE.Vector3(1, 1, 1);
   }
 
-  add(x, z, heading) {
+  add(x, z, heading, y = 0) {
     this._q.setFromAxisAngle(this._up, heading).multiply(this._flat);
-    this._p.set(x, 0.04, z);
+    this._p.set(x, y + 0.04, z);
     this._m.compose(this._p, this._q, this._s);
     this.mesh.setMatrixAt(this.idx, this._m);
     this.idx = (this.idx + 1) % this.max;

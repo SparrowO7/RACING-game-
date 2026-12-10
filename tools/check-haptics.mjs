@@ -111,5 +111,29 @@ if (!failures) {
   }
 }
 
+// --- before the first gesture: Chrome refuses vibrate() and logs a console intervention
+// for every call, so the module must not make the call at all. It must not spend the
+// rate-limit slot either, or the first real buzz after the player's first tap is swallowed.
+{
+  const before = failures;
+  const gated = [];
+  const activation = { hasBeenActive: false };
+  setGlobal('navigator', {
+    maxTouchPoints: 5,
+    userActivation: activation,
+    vibrate: (p) => { gated.push(p); return true; },
+  });
+  const pre = await import('../js/haptics.js?pre-gesture');
+  clock += 10000;
+  if (pre.haptic('tap')) fail('gesture gate', 'should not claim to fire before a user gesture');
+  pre.setHaptics(false);
+  pre.setHaptics(true);
+  if (gated.length) fail('gesture gate', `called vibrate ${gated.length}x before a user gesture`);
+  activation.hasBeenActive = true;                   // the player taps; same clock as above
+  if (!pre.haptic('tap')) fail('gesture gate', 'a refused pre-gesture call must not rate-limit the first real one');
+  if (gated.length !== 1) fail('gesture gate', `expected 1 vibrate after the gesture, got ${gated.length}`);
+  if (failures === before) console.log('PASS  silent until the first user gesture, then fires at once');
+}
+
 console.log(failures ? `\n${failures} problem(s)` : '\nHaptics layer valid');
 process.exit(failures ? 1 : 0);

@@ -1,23 +1,15 @@
-// Sanity-checks the car catalogue: gear tables must be monotonic and reachable, shift
-// points must sit below their own gear's cap, and the garage stat bars must stay in range.
-//
-// It also asserts the baseline car still gears at 60 / 110 / 175 / 250 km/h — that was the
-// hand-written table the game shipped with, and the derived version must reproduce it so
-// the refactor to data-driven stats didn't quietly change how the default car drives.
-//
-// Run: node tools/check-cars.mjs
-
+// Validate the six-speed catalogue, shift thresholds and garage stats.
 import { CARS, DEFAULT_SPEC, gearsFor, statBars } from '../js/cars.js';
 
 let failures = 0;
 const fail = (name, msg) => { console.log(`FAIL  ${name}: ${msg}`); failures++; };
 
-// --- regression: the baseline table must be unchanged ---
+// Baseline six-speed limiter speeds.
 const base = gearsFor(DEFAULT_SPEC.topSpeedKmh, DEFAULT_SPEC.accelScale);
 const baseCaps = base.map((g) => Math.round(g.max));
-const expected = [60, 110, 175, 250];
+const expected = [60, 95, 135, 180, 225, 280];
 if (JSON.stringify(baseCaps) !== JSON.stringify(expected)) {
-  fail('baseline gearing', `caps ${baseCaps.join('/')} != shipped ${expected.join('/')}`);
+  fail('baseline gearing', `caps ${baseCaps.join('/')} != expected ${expected.join('/')}`);
 } else {
   console.log(`PASS  baseline gearing      ${baseCaps.join(' / ')} km/h`);
 }
@@ -26,11 +18,11 @@ for (const c of CARS) {
   const gears = gearsFor(c.topSpeedKmh, c.accelScale);
   const problems = [];
 
-  // caps ascend, top gear reaches the quoted top speed
+  // Limiter speeds ascend, with 12% top-gear headroom above rated speed.
   for (let i = 1; i < gears.length; i++) {
     if (gears[i].max <= gears[i - 1].max) problems.push(`gear ${i + 1} cap not above gear ${i}`);
   }
-  if (Math.abs(gears[gears.length - 1].max - c.topSpeedKmh) > 0.5) {
+  if (Math.abs(gears[gears.length - 1].max - c.topSpeedKmh * 1.12) > 0.5) {
     problems.push(`top gear ${gears[gears.length - 1].max.toFixed(0)} != topSpeedKmh ${c.topSpeedKmh}`);
   }
 

@@ -12,6 +12,7 @@ import { skyTextureFor, timeById, DEFAULT_TIME, registerGlow, applyGlow } from '
 import { qualityById } from './quality.js';
 import { buildDistrict } from './scenery.js';
 
+const _DUMMY = new THREE.Object3D();
 const BOX = new THREE.BoxGeometry(1, 1, 1);
 
 // ---------- shared textures (built once) ----------
@@ -158,7 +159,7 @@ export class World {
 
   // Switch time of day. `theme` is the current map, so the ground can keep part of its
   // identity tint while still reading as daylight.
-  applyTime(preset, theme = {}, renderer = null) {
+  applyTime(preset, theme = {}, renderer = null, ultra = false) {
     this.time = preset;
     this.nightLevel = preset.nightLevel;
 
@@ -189,17 +190,32 @@ export class World {
     if (renderer) renderer.toneMappingExposure = preset.exposure;
     // A small, filtered environment gives paint and glazing broad sky reflections.
     // Rebuild only on a time change, not every map or quality change.
-    if (renderer && this._environmentTime !== preset.id) {
+    const envKey = preset.id + (ultra ? ':ultra' : '');
+    if (renderer && this._environmentTime !== envKey) {
       const c = document.createElement('canvas'); c.width = 512; c.height = 256;
       const g = c.getContext('2d'); g.drawImage(this._skyCanvas, 0, 0, 512, 256);
       const band = g.createLinearGradient(0, 75, 0, 165);
-      band.addColorStop(0, '#e5f3ff00'); band.addColorStop(0.45, preset.id === 'day' ? '#e5f3ff' : '#8eaac3'); band.addColorStop(1, '#14202e00');
+      band.addColorStop(0, '#e5f3ff00'); band.addColorStop(0.45, preset.id === 'day' ? '#e5f3ff' : (ultra && preset.nightLevel > 0.3 ? '#2a3546' : '#8eaac3')); band.addColorStop(1, '#14202e00');
       g.fillStyle = band; g.fillRect(0, 75, 512, 90);
+      // Ultra after dark: a ring of city neon around the horizon, so the wet road,
+      // paint and glass pick up coloured streaks instead of a flat grey band.
+      if (ultra && preset.nightLevel > 0.3) {
+        const neon = ['#ff2d95', '#22e3ff', '#ffb02e', '#ffffff', '#9b5cff', '#22e3ff', '#ff2d95', '#ffd2a0'];
+        let s = 77;
+        const rnd = () => ((s = (1664525 * s + 1013904223) >>> 0) / 4294967296);
+        g.globalAlpha = Math.min(1, preset.nightLevel);
+        for (let i = 0; i < 46; i++) {
+          const x = rnd() * 512, y = 112 + rnd() * 34, w = 3 + rnd() * 16, h = 2 + rnd() * 9;
+          g.fillStyle = neon[i % neon.length];
+          g.fillRect(x, y, w, h);
+        }
+        g.globalAlpha = 1;
+      }
       const texture = new THREE.CanvasTexture(c); texture.mapping = THREE.EquirectangularReflectionMapping; texture.colorSpace = THREE.SRGBColorSpace;
       const pmrem = new THREE.PMREMGenerator(renderer);
       const target = pmrem.fromEquirectangular(texture);
       this.scene.environment = target.texture;
-      this._environment?.dispose(); this._environment = target; this._environmentTime = preset.id;
+      this._environment?.dispose(); this._environment = target; this._environmentTime = envKey;
       texture.dispose(); pmrem.dispose();
     }
 
@@ -245,6 +261,7 @@ export class World {
     }
     this._spinners = [];
     this._cityGlows = [];
+    this._batches = new Map();
     const group = new THREE.Group();
     const accent = theme.accent ?? 0x22e3ff;
     if (theme.ground !== undefined) this.groundMat.color.setHex(theme.ground);
@@ -258,6 +275,7 @@ export class World {
     this._infield(group, track, theme, accent);
     if (theme.district !== 'canyon') this._skyline(group, track);
     buildDistrict(group, track, theme, this.q, this._cityGlows);
+    this._flushBatches(group);
 
     this.cityGroup = group;
     this.scene.add(group);
@@ -323,6 +341,29 @@ export class World {
   }
 
   // Lit towers set well back from the outside of the circuit.
+  // Instancing: collect transforms per (geometry, material, shadow) and emit one
+  // InstancedMesh per bucket at the end of buildCity — hundreds of boxes → a few calls.
+  _put(geo, mat, x, y, z, sx = 1, sy = 1, sz = 1, shadow = false, rx = 0, ry = 0, rz = 0) {
+    const key = geo.uuid + mat.uuid + (shadow ? 1 : 0);
+    let b = this._batches.get(key);
+    if (!b) { b = { geo, mat, shadow, list: [] }; this._batches.set(key, b); }
+    const o = _DUMMY; o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.scale.set(sx, sy, sz); o.updateMatrix();
+    b.list.push(o.matrix.clone());
+  }
+  _flushBatches(group) {
+    for (const b of this._batches.values()) {
+      const im = new THREE.InstancedMesh(b.geo, b.mat, b.list.length);
+      b.list.forEach((m, i) => im.setMatrixAt(i, m));
+      im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere();
+      im.castShadow = b.shadow; im.receiveShadow = b.shadow;
+      group.add(im);
+    }
+    this._batches.clear();
+  }
+  _tower(x, z, w, h, d, neonChance) {
+    this._put(BOX, WINDOW_MATS[(Math.random() * WINDOW_MATS.length) | 0], x, h / 2, z, w, h, d, true);
+    if (Math.random() < neonChance) this._put(BOX, NEON_MATS[(Math.random() * NEON_MATS.length) | 0], x, h + 0.7, z, w * 0.7, 0.8, 1.4);
+  }
   _towers(group, track, theme) {
     const n = track.waypoints.length;
     const step = theme.infield === 'industrial' ? Math.max(3, this.q.towerStep - 2) : this.q.towerStep;
@@ -331,13 +372,7 @@ export class World {
       const e = track.edgePoint(i, off);
       if (track.distanceTo(e.x, e.z) < this.clearance + 14) continue;
       const w = 12 + Math.random() * 13, d = 12 + Math.random() * 13, h = 20 + Math.random() * 62;
-      const m = new THREE.Mesh(BOX, WINDOW_MATS[(Math.random() * WINDOW_MATS.length) | 0]);
-      m.scale.set(w, h, d); m.position.set(e.x, h / 2, e.z);
-      m.castShadow = true; m.receiveShadow = true; group.add(m);
-      if (Math.random() < 0.6) {
-        const neon = new THREE.Mesh(BOX, NEON_MATS[(Math.random() * NEON_MATS.length) | 0]);
-        neon.scale.set(w * 0.7, 0.8, 1.4); neon.position.set(e.x, h + 0.7, e.z); group.add(neon);
-      }
+      this._tower(e.x, e.z, w, h, d, 0.6);
     }
   }
 
@@ -367,15 +402,11 @@ export class World {
     if (theme.palms) {
       const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5a4326, roughness: 1 });
       const frondMat = new THREE.MeshStandardMaterial({ color: 0x2f9e62, roughness: 1, side: THREE.DoubleSide });
+      const trunkGeo = new THREE.CylinderGeometry(0.25, 0.4, 7, 6), frondGeo = new THREE.ConeGeometry(0.6, 4.2, 4);
       tryPlace((x, z) => {
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.4, 7, 6), trunkMat);
-        trunk.position.set(x, 3.5, z); trunk.rotation.z = (Math.random() - 0.5) * 0.3; trunk.castShadow = true; group.add(trunk);
+        this._put(trunkGeo, trunkMat, x, 3.5, z, 1, 1, 1, true, 0, 0, (Math.random() - 0.5) * 0.3);
         for (let i = 0; i < 6; i++) {
-          const frond = new THREE.Mesh(new THREE.ConeGeometry(0.6, 4.2, 4), frondMat);
-          frond.position.set(x, 7, z);
-          frond.rotation.z = (Math.PI / 2.6) * Math.cos((i / 6) * Math.PI * 2);
-          frond.rotation.y = (i / 6) * Math.PI * 2;
-          group.add(frond);
+          this._put(frondGeo, frondMat, x, 7, z, 1, 1, 1, false, 0, (i / 6) * Math.PI * 2, (Math.PI / 2.6) * Math.cos((i / 6) * Math.PI * 2));
         }
       }, 14);
     }
@@ -383,8 +414,7 @@ export class World {
       const crateMat = new THREE.MeshStandardMaterial({ color: 0x3a2f22, roughness: 0.9 });
       tryPlace((x, z) => {
         const sz = 2.5 + Math.random() * 3;
-        const crate = new THREE.Mesh(BOX, crateMat); crate.scale.setScalar(sz);
-        crate.position.set(x, sz / 2, z); crate.castShadow = true; group.add(crate);
+        this._put(BOX, crateMat, x, sz / 2, z, sz, sz, sz, true);
       }, 22);
     }
     if (theme.district === 'downtown') {
@@ -392,13 +422,7 @@ export class World {
       tryPlace((x, z) => {
         const w = 11 + Math.random() * 11, d = 11 + Math.random() * 11;
         const h = (kind === 'towers' ? 30 : 16) + Math.random() * 45;
-        const m = new THREE.Mesh(BOX, WINDOW_MATS[(Math.random() * WINDOW_MATS.length) | 0]);
-        m.scale.set(w, h, d); m.position.set(x, h / 2, z);
-        m.castShadow = true; m.receiveShadow = true; group.add(m);
-        if (Math.random() < 0.5) {
-          const neon = new THREE.Mesh(BOX, NEON_MATS[(Math.random() * NEON_MATS.length) | 0]);
-          neon.scale.set(w * 0.7, 0.8, 1.4); neon.position.set(x, h + 0.7, z); group.add(neon);
-        }
+        this._tower(x, z, w, h, d, 0.5);
       }, count);
     }
   }
@@ -409,13 +433,9 @@ export class World {
       const ang = Math.random() * Math.PI * 2;
       const rx = ex + 330 + Math.random() * 560, rz = ez + 330 + Math.random() * 560;
       const w = 16 + Math.random() * 28, h = 40 + Math.random() * 160;
-      const m = new THREE.Mesh(BOX, SKYLINE_MAT);
-      m.scale.set(w, h, 16 + Math.random() * 28);
-      m.position.set(Math.cos(ang) * rx, h / 2, Math.sin(ang) * rz); group.add(m);
-      if (Math.random() < 0.25) {
-        const dot = new THREE.Mesh(BOX, NEON_MATS[(Math.random() * NEON_MATS.length) | 0]);
-        dot.scale.set(w * 0.5, 1.2, 1.2); dot.position.set(m.position.x, h + 1, m.position.z); group.add(dot);
-      }
+      const x = Math.cos(ang) * rx, z = Math.sin(ang) * rz;
+      this._put(BOX, SKYLINE_MAT, x, h / 2, z, w, h, 16 + Math.random() * 28);
+      if (Math.random() < 0.25) this._put(BOX, NEON_MATS[(Math.random() * NEON_MATS.length) | 0], x, h + 1, z, w * 0.5, 1.2, 1.2);
     }
   }
 

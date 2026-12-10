@@ -76,3 +76,25 @@ export function loopBounds(points) {
     extent: { x: Math.max(Math.abs(minX), Math.abs(maxX)), z: Math.max(Math.abs(minZ), Math.abs(maxZ)) },
   };
 }
+
+// Per-sample road height from an optional `elev` profile: [lapFraction 0..1, metres][],
+// ascending. Smoothstep between keys (wrapping at the start line) gives flat crests and
+// dips with no kinks, so the deck and the car never jolt. No profile -> a flat lap.
+export function elevationProfile(count, elev) {
+  const h = new Array(count).fill(0);
+  if (!elev || !elev.length) return h;
+  const keys = [...elev].sort((a, b) => a[0] - b[0]);
+  for (let i = 0; i < count; i++) {
+    const f = i / count;
+    let k = keys.length - 1;
+    while (k >= 0 && keys[k][0] > f) k--;
+    const a = k < 0 ? keys[keys.length - 1] : keys[k];
+    const b = keys[(k + 1) % keys.length];
+    let span = b[0] - a[0]; if (span <= 0) span += 1;
+    let t = f - a[0]; if (t < 0) t += 1;
+    t = Math.min(1, Math.max(0, t / span));
+    t = t * t * (3 - 2 * t);
+    h[i] = a[1] + (b[1] - a[1]) * t;
+  }
+  return h;
+}

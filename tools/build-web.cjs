@@ -19,6 +19,13 @@ const INCLUDE = [
   'js',
   'vendor',
   ['assets/icon.png', 'icon.png'],       // used as the favicon
+  // Blender hero bodies loaded by js/hero-body.js (High/Ultra quality)
+  'assets/car_body.glb',
+  'assets/car_body_lod.glb',
+  'assets/car_vector.glb',
+  'assets/car_torrent.glb',
+  'assets/car_apex.glb',
+  'assets/car_drifter.glb',
 ];
 
 function copy(src, dest) {
