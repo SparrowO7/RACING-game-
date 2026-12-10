@@ -67,12 +67,46 @@ export class Net {
     const Peer = await loadPeer();
     this.role = 'guest';
     this.code = code;
-    await this._open(Peer);
+    try {
+      // The signalling server can briefly miss a host that is reconnecting
+      // (phone screen off, tab in background), so a missing room gets one retry.
+      // It reports a missing peer only once per client, so the retry uses a fresh peer.
+      for (let attempt = 0; ; attempt++) {
+        await this._open(Peer);
+        try { await this._connect(code); return; } catch (e) {
+          if (e.code !== 'missing' || attempt >= 1) throw e;
+          try { this.peer && this.peer.destroy(); } catch (_) { /* ignore */ }
+          this.peer = null;
+          await new Promise((r) => setTimeout(r, 2500));
+          if (this.role !== 'guest' || this.code !== code) throw e;   // LEAVE pressed meanwhile
+        }
+      }
+    } catch (e) {
+      this.close();   // a failed join must not leave a half-open peer behind (it locks HOST/JOIN)
+      throw e;
+    }
+  }
+
+  _connect(code) {
     return new Promise((res, rej) => {
-      const conn = this.peer.connect(PREFIX + code, { reliable: true });
-      const t = setTimeout(() => rej(new Error('Room not found')), 10000);
-      this._bind(conn, () => { clearTimeout(t); res(); });
-      this.peer.on('error', (e) => { clearTimeout(t); if (e.type === 'peer-unavailable') rej(new Error('Room not found')); });
+      const peer = this.peer;
+      const conn = peer.connect(PREFIX + code, { reliable: true });
+      let done = false;
+      const finish = (err) => {
+        if (done) return;
+        done = true;
+        clearTimeout(t);
+        peer.off('error', onErr);
+        if (err) { if (this.conn === conn) this.conn = null; try { conn.close(); } catch (_) { /* ignore */ } rej(err); } else res();
+      };
+      const fail = (msg, kind) => { const e = new Error(msg); e.code = kind; finish(e); };
+      const onErr = (e) => {
+        if (e.type === 'peer-unavailable') fail(`Room ${code} not found — check the code, and the host must keep the game open on the menu`, 'missing');
+        else fail('Connection error: ' + (e.type || e.message || e), 'net');
+      };
+      const t = setTimeout(() => fail('Found the room but could not connect — your networks block it. Try both on Wi-Fi, or turn mobile data off/on', 'timeout'), 15000);
+      this._bind(conn, () => finish());
+      peer.on('error', onErr);
     });
   }
 
