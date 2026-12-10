@@ -424,7 +424,7 @@ export class AIController {
     // --- recovery: stuck against something -> back out ---
     if (this._reverse > 0) {
       this._reverse -= dt;
-      this._throttle = 0; this._brake = 1; this._steer = -this._revSteer;
+      this._throttle = 0; this._brake = 1; this._steer = this._revSteer;
       this._nosOn = false;
       if (c.gear !== 0) c.gear = 0;
       return;
@@ -434,7 +434,8 @@ export class AIController {
       if (this._stuck > 1.5) {
         this._stuck = 0; this._reverse = 1.2;
         // steer away from the side the line is on
-        // reversing flips yaw response: steer so the nose swings toward the track direction
+        // reverse steering is real-car style (input flips nose yaw), so the
+        // nose swings toward the track direction as before
         const ia = this.idx, ib = (this.idx + 2) % n;
         const pathH = Math.atan2(L.px[ib] - L.px[ia], L.pz[ib] - L.pz[ia]);
         this._revSteer = Math.sign(wrapAngle(pathH - c.heading) || 1);

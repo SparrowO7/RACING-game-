@@ -162,6 +162,9 @@ function integrateVehicle(car, input, dt) {
   const lift = clamp(1 - throttle, 0, 1) * clamp(speedNorm * 2.2, 0, 1);
   steerCap *= 1 + CAR.liftSteerBonus * lift;
   let steerTarget = input.steer * steerCap;
+  // Real-car reverse: while backing up, LEFT swings the REAR left (nose goes right).
+  // The tyre model otherwise kept the forward yaw sign in reverse, which felt inverted.
+  if (vFwd < -0.5) steerTarget = -steerTarget;
   // Slip-limit assist: point the front wheels no further than frontSlipLimit past the
   // direction the front axle is actually travelling. Full lock then means "max grip", not
   // "scrub wide" — and in a slide the same rule naturally counter-steers for you.
