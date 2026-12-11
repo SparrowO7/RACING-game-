@@ -13,5 +13,10 @@ try {
   window.__game = game; // handy for debugging / automated testing
 } catch (err) {
   console.error('NEON STREET RUN failed to start:', err);
-  if (loading) loading.innerHTML = 'Failed to load<small>' + (err && err.message) + '</small>';
+  const msg = String(err && err.message || err);
+  const gl = /webgl/i.test(msg);
+  if (loading) loading.innerHTML = 'Failed to load<small>' + msg + '</small>' + (gl
+    ? '<small>The browser could not start 3D graphics. Close other tabs, fully close and reopen the browser, '
+      + 'update Chrome, or restart the phone.</small>'
+    : '');
 }

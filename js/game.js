@@ -43,7 +43,19 @@ const PHYSICS_STEP = 1 / 120;   // max integration step: keeps fast cars from tu
 
 export class Game {
   constructor(canvas) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    // Some phones refuse a 'high-performance' context (GPU blocklist, low memory,
+    // after a GPU reset). Fall back to plainer requests before giving up.
+    const tries = [
+      { antialias: false, powerPreference: 'high-performance' },
+      { antialias: false },
+      { antialias: false, powerPreference: 'low-power', failIfMajorPerformanceCaveat: false, depth: true, stencil: false },
+    ];
+    let lastErr;
+    for (const opts of tries) {
+      try { this.renderer = new THREE.WebGLRenderer({ canvas, ...opts }); break; }
+      catch (e) { lastErr = e; console.warn('WebGL context failed with', opts, e); }
+    }
+    if (!this.renderer) throw lastErr;
     // MSAA lives in the post composer (samples:4); canvas MSAA on top only doubled the cost.
     this._dynScale = 1; this._ftAvg = 1 / 60; this._ftT = 0;
     this.qualityId = detectQuality();
