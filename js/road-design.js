@@ -40,13 +40,21 @@ export function puddleTexture() {
   return t;
 }
 
-export function ribbonBand(track, inner, outer, y, material, follow = true) {
+export function ribbonBand(track, inner, outer, y, material, follow = true, gap = false) {
   const positions = [], indices = [], n = track.waypoints.length;
+  // gap: leave the band open where a shortcut road leaves or rejoins the main loop.
+  const mid = (inner + outer) / 2;
+  const open = (i) => {
+    if (!gap || !track.branches?.length) return false;
+    const p = track.waypoints[i], nn = track._normals[i];
+    return track._inBranch(p.x + nn.nx * mid, p.z + nn.nz * mid, Math.abs(outer - inner) / 2);
+  };
   for (let i = 0; i < n; i++) {
     const p = track.waypoints[i], normal = track._normals[i];
     const yy = y + (follow && track.heights ? track.heights[i] : 0);
     for (const offset of [inner, outer]) positions.push(p.x + normal.nx * offset, yy, p.z + normal.nz * offset);
     const a = i * 2, b = ((i + 1) % n) * 2;
+    if (open(i) || open((i + 1) % n)) continue;
     indices.push(a, a + 1, b, a + 1, b + 1, b);
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -59,7 +67,7 @@ export function dressRoad(track) {
   const pavement = new THREE.MeshStandardMaterial({ color: 0x515b66, roughness: 0.9 });
   const stripe = new THREE.MeshStandardMaterial({ color: 0xd3dad5, roughness: 0.8 });
   for (const side of [-1, 1]) {
-    ribbonBand(track, side * (half + 0.12), side * (half + 4.2), 0.12, pavement, false); // ground-level footpath
+    ribbonBand(track, side * (half + 0.12), side * (half + 4.2), 0.12, pavement, false, true); // ground-level footpath
     ribbonBand(track, side * (half - 1.3), side * (half - 1.12), 0.052, stripe);
   }
   const postMat = new THREE.MeshStandardMaterial({ color: 0x677887, roughness: 0.4, metalness: 0.7 });
@@ -67,6 +75,7 @@ export function dressRoad(track) {
   const dummy = new THREE.Object3D(); let count = 0;
   for (let i = 0; i < track.waypoints.length; i += 3) for (const side of [-1, 1]) {
     const p = track.waypoints[i], normal = track._normals[i];
+    if (track.branches?.length && track._inBranch(p.x + normal.nx * (half + 0.10) * side, p.z + normal.nz * (half + 0.10) * side, 0.5)) continue;
     dummy.position.set(p.x + normal.nx * (half + 0.10) * side, 0.65 + (track.heights?.[i] || 0), p.z + normal.nz * (half + 0.10) * side);
     dummy.rotation.y = track.poseAt(i).heading; dummy.updateMatrix(); posts.setMatrixAt(count++, dummy.matrix);
   }
@@ -77,6 +86,7 @@ export function dressRoad(track) {
     const turn = (b.x - a.x) * (c.z - b.z) - (b.z - a.z) * (c.x - b.x);
     if (Math.abs(turn) < 25) continue;
     const pose = track.poseAt(i), edge = turn > 0 ? track.edgePoint(i, half + 1) : track.innerPoint(i, half + 1);
+    if (track.branches?.length && track._inBranch(edge.x, edge.z, 3)) continue;
     const tex = signTexture(turn > 0 ? '‹ ‹ ‹' : '› › ›', 'CORNER', track.accent);
     const mat = registerGlow(track._glows, new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.65, side: THREE.DoubleSide }), { floor: 0.22 });
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(5, 1.7), mat);

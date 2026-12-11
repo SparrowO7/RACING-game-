@@ -6,10 +6,13 @@
 //
 // Each map also carries its own look: lap target, sky tint, accent colour, ground tint,
 // infield treatment (plaza / towers / industrial / water) and whether it gets palms.
+// `shortcuts` are optional walled branch roads (lap fractions; see shortcut-geom.js).
 
 export const MAPS = [
   {
     name: 'Dockside Circuit', district: 'harbor',
+    // walled shortcut across the infield — cuts from 0.312 to 0.612 of the lap (spans the half-lap gate)
+    shortcuts: [{ from: 0.312, to: 0.612, k: 0.5 }],
     rx: 200, rz: 135, width: 24, laps: 3,
     sky: 0x141d3e, accent: 0x22e3ff, ground: 0x12162c, infield: 'plaza', palms: false,
     // flyover over the hairpin approach: climb on the straight, drop through the esses
@@ -27,6 +30,8 @@ export const MAPS = [
   },
   {
     name: 'Waterfront Sweep', district: 'marina',
+    // walled shortcut across the infield — cuts from 0.355 to 0.613 of the lap (spans the half-lap gate)
+    shortcuts: [{ from: 0.355, to: 0.613, k: 0.5 }],
     rx: 215, rz: 150, width: 26, laps: 3,
     sky: 0x08202e, accent: 0x2ff0d0, ground: 0x0a1b24, infield: 'water', palms: true,
     // continuous alternating sweepers — flowing, high average speed
@@ -39,6 +44,8 @@ export const MAPS = [
   },
   {
     name: 'Canyon Run', district: 'canyon',
+    // walled shortcut across the infield — cuts from 0.359 to 0.683 of the lap (spans the half-lap gate)
+    shortcuts: [{ from: 0.359, to: 0.683, k: 0.5 }],
     rx: 162, rz: 120, width: 22, laps: 4,
     sky: 0x1c1026, accent: 0xffb347, ground: 0x1a1118, infield: 'industrial', palms: false,
     // canyon climb: a long ramp up to a ridge section and back down
@@ -55,6 +62,8 @@ export const MAPS = [
   },
   {
     name: 'Grand Circuit', district: 'downtown',
+    // walled shortcut across the infield — cuts from 0.352 to 0.584 of the lap (spans the half-lap gate)
+    shortcuts: [{ from: 0.352, to: 0.584, k: 0.5 }],
     rx: 255, rz: 175, width: 26, laps: 2,
     sky: 0x120e30, accent: 0xff2d95, ground: 0x14102a, infield: 'towers', palms: false,
     // elevated expressway on the back straight
@@ -69,6 +78,8 @@ export const MAPS = [
   },
   {
     name: 'Airport Chicane', district: 'airport',
+    // walled shortcut across the infield — cuts from 0.364 to 0.615 of the lap (spans the half-lap gate)
+    shortcuts: [{ from: 0.364, to: 0.615, k: 0.5 }],
     rx: 230, rz: 125, width: 28, laps: 3,
     sky: 0x101830, accent: 0x8aff6b, ground: 0x101528, infield: 'plaza', palms: false,
     // two runway-length straights, each ended by a hard chicane — top-gear and NOS track

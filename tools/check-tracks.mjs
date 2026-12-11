@@ -13,6 +13,7 @@
 
 import { MAPS } from '../js/maps.js';
 import { controlPoints, splineLoop, loopNormals, loopBounds, elevationProfile } from '../js/trackgeom.js';
+import { branchPath, shortcutIndices } from '../js/shortcut-geom.js';
 
 function segmentsCross(a1, a2, b1, b2) {
   const d = (p, q, r) => (q.x - p.x) * (r.z - p.z) - (q.z - p.z) * (r.x - p.x);
@@ -106,6 +107,43 @@ for (const m of MAPS) {
     if (Math.abs(h[0]) > 0.01) problems.push(`start line is raised ${h[0].toFixed(2)}m`);
   }
 
+  // 7. shortcuts: a branch may share the main road only where it forks off and merges
+  // back (one overlapping run at each end); in between it must keep a full road width
+  // of grass from every other part of the lap, turn no tighter than the main loop
+  // allows, and span exactly the middle checkpoint so lap counting still works.
+  const scInfo = [];
+  if (m.shortcuts) {
+    const H = elevationProfile(n, m.elev);
+    for (const { a, b } of shortcutIndices(m.shortcuts, n)) {
+      const br = branchPath(points, normals, H, a, b, { k: m.shortcuts[scInfo.length].k ?? 0.5 });
+      if (!br) { problems.push(`shortcut ${a}->${b} has no geometry`); scInfo.push('?'); continue; }
+      const bp = br.points, bn = bp.length;
+      const over = bp.map((q) => {
+        let d = Infinity;
+        for (const p of points) d = Math.min(d, Math.hypot(p.x - q.x, p.z - q.z));
+        return d < m.width * 1.15;
+      });
+      let head = 0; while (head < bn && over[head]) head++;
+      let tail = bn - 1; while (tail >= 0 && over[tail]) tail--;
+      const stray = over.slice(head, tail + 1).filter(Boolean).length;
+      if (head >= bn || tail < head + 3) problems.push(`shortcut ${a}->${b} never leaves the main road`);
+      if (stray) problems.push(`shortcut ${a}->${b} touches the lap at ${stray} mid-branch point(s)`);
+      let bR = Infinity, bG = 0;
+      for (let i = 2; i < bn - 2; i++) bR = Math.min(bR, cornerRadius(bp[i - 2], bp[i], bp[i + 2]));
+      for (let i = 0; i < bn - 1; i++) {
+        const s = Math.hypot(bp[i + 1].x - bp[i].x, bp[i + 1].z - bp[i].z);
+        bG = Math.max(bG, Math.abs(br.heights[i + 1] - br.heights[i]) / s);
+      }
+      if (bR < 14) problems.push(`shortcut ${a}->${b} corner ${bR.toFixed(1)}m too sharp`);
+      if (bG > 0.12) problems.push(`shortcut ${a}->${b} grade ${(bG * 100).toFixed(1)}% too steep`);
+      const gates = [Math.floor(n * 0.25), Math.floor(n * 0.5), Math.floor(n * 0.75)];
+      const inside = gates.filter((g) => g > a && g < b);
+      if (inside.length !== 1 || inside[0] !== gates[1]) problems.push(`shortcut ${a}->${b} must span only the middle checkpoint`);
+      const mainLen = (b - a) * (length / n);
+      scInfo.push(`-${Math.round(mainLen - br.length)}m`);
+    }
+  }
+
   const ok = problems.length === 0;
   if (!ok) failures++;
   console.log(
@@ -113,6 +151,7 @@ for (const m of MAPS) {
     `${Math.round(length)}m  ${n} pts  minR ${minR === Infinity ? '-' : minR.toFixed(0) + 'm'}  ` +
     `extent ${bounds.extent.x.toFixed(0)}x${bounds.extent.z.toFixed(0)}` +
     (m.elev ? `  elev ${maxH.toFixed(1)}m @${(maxGrade * 100).toFixed(1)}%` : '') +
+    (scInfo.length ? `  shortcut ${scInfo.join(',')}` : '') +
     (ok ? '' : '\n      -> ' + problems.join('; '))
   );
 }

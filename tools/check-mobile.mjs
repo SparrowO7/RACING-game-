@@ -62,7 +62,7 @@ const { Game } = await import('../js/game.js');
 const { UI } = await import('../js/ui.js');
 const { Car } = await import('../js/car.js');
 const { Track } = await import('../js/track.js');
-const wallTrack = { width: 24, waypoints: [{ x: 0, z: 0 }], _normals: [{ nx: 1, nz: 0 }], _nearestIdx: () => 0 };
+const wallTrack = Object.assign(Object.create(Track.prototype), { width: 24, waypoints: [{ x: 0, z: 0 }], _normals: [{ nx: 1, nz: 0 }], branches: [], _nearestIdx: () => 0 });
 const wallCar = { position: { x: 11, z: 0 }, vel: { x: 20, z: 60 } };
 Track.prototype.constrain.call(wallTrack, wallCar);
 assert.equal(wallCar.position.x, 10.5);

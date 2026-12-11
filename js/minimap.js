@@ -71,6 +71,22 @@ export class Minimap {
     ctx.stroke();
     ctx.globalAlpha = 1;
 
+    // shortcut branches (amber, thinner than the main road)
+    if (t.branches?.length) {
+      for (const br of t.branches) {
+        const bp = br.points;
+        ctx.beginPath();
+        ctx.moveTo(bp[0].x, bp[0].z);
+        for (let i = 1; i < bp.length; i++) ctx.lineTo(bp[i].x, bp[i].z);
+        ctx.lineWidth = t.width * 0.6;
+        ctx.strokeStyle = 'rgba(255, 176, 32, 0.38)';
+        ctx.stroke();
+        ctx.lineWidth = 2 / this.scale;
+        ctx.strokeStyle = '#ffb020';
+        ctx.stroke();
+      }
+    }
+
     // start/finish marker
     const start = t.poseAt(0, 0);
     ctx.beginPath();

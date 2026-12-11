@@ -324,6 +324,7 @@ export class World {
       const i = Math.floor((b / count) * n) + 7;
       const idx = i % n;
       const e = track.edgePoint(idx, track.width / 2 + 15);
+      if (track.distanceTo(e.x, e.z) < track.width / 2 + 9) continue; // keep clear of shortcut roads
       const road = track.waypoints[idx];
       const face = Math.atan2(road.x - e.x, road.z - e.z); // look back at the road
       const g = new THREE.Group(); g.position.set(e.x, 0, e.z); g.rotation.y = face;

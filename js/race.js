@@ -58,12 +58,14 @@ export class Race {
     const wp = this.track.waypoints, n = this.n;
 
     for (const e of this.entries) {
-      e.wpIndex = this._nearest(e.car, wp, n);
+      e.wpIndex = this.track.progressIndex ? this.track.progressIndex(e.car) : this._nearest(e.car, wp, n);
       if (e.finished) continue;
 
       const targetIdx = e.stage < this.gates.length ? this.gates[e.stage] : 0;
-      const t = wp[targetIdx];
-      const d = Math.hypot(t.x - e.car.position.x, t.z - e.car.position.z);
+      // a gate on a stretch a shortcut bypasses also has a twin on the shortcut
+      const pts = this.track.gatePoints ? this.track.gatePoints(targetIdx) : [wp[targetIdx]];
+      let d = Infinity;
+      for (const t of pts) d = Math.min(d, Math.hypot(t.x - e.car.position.x, t.z - e.car.position.z));
       if (d < 16) {
         if (e.stage < this.gates.length) {
           e.stage++;

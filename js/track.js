@@ -14,6 +14,9 @@ import * as THREE from 'three';
 import { controlPoints, splineLoop, loopNormals, loopBounds, elevationProfile } from './trackgeom.js';
 import { registerGlow, applyGlow } from './timeofday.js';
 import { asphaltTexture, puddleTexture, dressRoad, signTexture } from './road-design.js';
+import { branchPath, nearestOnBranch, shortcutIndices } from './shortcut-geom.js';
+
+const SHORTCUT_COLOR = 0xffb020;
 
 const RAIL_INNER = 0x22e3ff; // cyan  = inside edge
 const RAIL_OUTER = 0xff2d95; // magenta = outside edge
@@ -61,6 +64,17 @@ export class Track {
     this._glows = [];          // lamps, rails, gates: dimmed in daylight
     this.group = new THREE.Group();
     this._lastIdx = new WeakMap(); // per-car search hint for constrain()
+    // Shortcut branches: open roads that leave the loop and rejoin it later.
+    const sc = config.shortcuts || [];
+    this.branches = shortcutIndices(sc, this.waypoints.length)
+      .map(({ a, b }, j) => branchPath(this.waypoints, this._normals, this.heights, a, b, { k: sc[j].k ?? 0.5 }))
+      .filter(Boolean);
+    for (const br of this.branches) {
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      for (const p of br.points) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); }
+      const pad = this.width;
+      br.bb = { x0: x0 - pad, x1: x1 + pad, z0: z0 - pad, z1: z1 + pad };
+    }
     this._build();
   }
 
@@ -110,7 +124,6 @@ export class Track {
   }
 
   // How far along the lap this car is, 0..n (used for race positions).
-  progressIndex(car) { return this._nearestIdx(car.position.x, car.position.z, car); }
 
   // Distance from a world point to the centerline. world.js uses this to reject any
   // scenery that would land on (or too near) the road — the fix for trees on the track.
@@ -120,6 +133,12 @@ export class Track {
     for (let i = 0; i < wp.length; i++) {
       const dx = wp[i].x - x, dz = wp[i].z - z, d = dx * dx + dz * dz;
       if (d < bd) bd = d;
+    }
+    for (const br of this.branches || []) {
+      for (const p of br.points) {
+        const dx = p.x - x, dz = p.z - z, d = dx * dx + dz * dz;
+        if (d < bd) bd = d;
+      }
     }
     return Math.sqrt(bd);
   }
@@ -132,7 +151,32 @@ export class Track {
     if (this.heights) this._applyHeight(car, i);
     const lat = (car.position.x - p.x) * nrm.nx + (car.position.z - p.z) * nrm.nz;
     const maxLat = this.width / 2 - margin;
+    car._branch = null;
     if (Math.abs(lat) <= maxLat) return 0;
+    // Off the main road: the car may be on a shortcut branch instead.
+    let best = null, bestOver = Math.abs(lat) - maxLat;
+    const x = car.position.x, z = car.position.z;
+    for (const br of this.branches || []) {
+      const bb = br.bb;
+      if (x < bb.x0 || x > bb.x1 || z < bb.z0 || z > bb.z1) continue;
+      const r = nearestOnBranch(br, x, z);
+      if (r.d2 - r.lat * r.lat > 36) continue; // past an open end of the branch
+      const o = Math.abs(r.lat) - maxLat;
+      if (o < bestOver) { bestOver = o; best = { br, r }; }
+      if (o <= 0) break;
+    }
+    if (best) {
+      const { br, r } = best;
+      this._applyBranchHeight(car, br, r.i);
+      car._branch = { br, i: r.i };
+      if (bestOver <= 0) return 0;
+      return this._clampTo(car, br.normals[r.i], r.lat, maxLat);
+    }
+    return this._clampTo(car, nrm, lat, maxLat);
+  }
+
+  // Push a car back inside a road edge (normal `nrm`, lateral offset `lat`).
+  _clampTo(car, nrm, lat, maxLat) {
     const s = Math.sign(lat), over = Math.abs(lat) - maxLat;
     car.position.x -= nrm.nx * s * over;
     car.position.z -= nrm.nz * s * over;
@@ -174,8 +218,83 @@ export class Track {
     car._slope = Math.atan(r.grade * align);
   }
 
+  _applyBranchHeight(car, br, i) {
+    const P = br.points, H = br.heights, last = P.length - 1;
+    const x = car.position.x, z = car.position.z;
+    let j = Math.min(i, last - 1);
+    const proj = (k) => {
+      const ax = P[k + 1].x - P[k].x, az = P[k + 1].z - P[k].z, L2 = ax * ax + az * az || 1;
+      return { t: ((x - P[k].x) * ax + (z - P[k].z) * az) / L2, ax, az, L: Math.sqrt(L2) };
+    };
+    let s = proj(j);
+    if (s.t < 0 && j > 0) { j -= 1; s = proj(j); }
+    const t = Math.max(0, Math.min(1, s.t));
+    car.position.y = H[j] + (H[j + 1] - H[j]) * t;
+    const grade = (H[j + 1] - H[j]) / s.L;
+    const align = Math.sin(car.heading) * (s.ax / s.L) + Math.cos(car.heading) * (s.az / s.L);
+    car._slope = Math.atan(grade * align);
+  }
+
+  // Lap-progress waypoint for a car; on a shortcut it maps along the branch to
+  // the main-loop index span it bypasses, so progress keeps counting forward.
+  progressIndex(car) {
+    const b = car._branch;
+    if (b) {
+      const n = this.waypoints.length, len = b.br.points.length;
+      return Math.round(b.br.from + (b.br.to - b.br.from) * b.i / (len - 1)) % n;
+    }
+    return this._nearestIdx(car.position.x, car.position.z, car);
+  }
+
+  // Checkpoint positions for main-loop gate index `g`: the main road point plus
+  // the matching point on any shortcut that bypasses it.
+  gatePoints(g) {
+    const out = [this.waypoints[g]];
+    for (const br of this.branches || []) {
+      if (g <= br.from || g >= br.to) continue;
+      const k = Math.round((g - br.from) / (br.to - br.from) * (br.points.length - 1));
+      out.push(br.points[k]);
+    }
+    return out;
+  }
+
+  // Is (x, z) on (or within `pad` of) a shortcut road? Excludes past-the-end points.
+  _inBranch(x, z, pad = 0) {
+    for (const br of this.branches || []) {
+      const bb = br.bb;
+      if (x < bb.x0 || x > bb.x1 || z < bb.z0 || z > bb.z1) continue;
+      const r = nearestOnBranch(br, x, z);
+      if (r.d2 - r.lat * r.lat > 36) continue;
+      if (Math.abs(r.lat) < this.width / 2 + pad) return true;
+    }
+    return false;
+  }
+
+  // Is main-road waypoint i within a few metres of a shortcut mouth?
+  _mouthAt(i) {
+    for (const br of this.branches || []) {
+      const n = this.waypoints.length;
+      for (const m of [br.from, br.to]) { const d = Math.abs(i - m); if (Math.min(d, n - d) <= 6) return true; }
+    }
+    return false;
+  }
+
+  // Build-time check: is (x, z) on (or within `pad` of) the main road?
+  _inMain(x, z, pad = 0) {
+    const wp = this.waypoints;
+    let bi = 0, bd = Infinity;
+    for (let i = 0; i < wp.length; i++) {
+      const dx = x - wp[i].x, dz = z - wp[i].z, d = dx * dx + dz * dz;
+      if (d < bd) { bd = d; bi = i; }
+    }
+    const nn = this._normals[bi];
+    const lat = (x - wp[bi].x) * nn.nx + (z - wp[bi].z) * nn.nz;
+    return Math.abs(lat) < this.width / 2 + pad && bd - lat * lat < 36;
+  }
+
   _build() {
     this._ribbon();
+    this._branchMeshes();
     this._dashes();
     this._kerbs();
     this._barriers();
@@ -209,6 +328,124 @@ export class Track {
     this.group.add(mesh);
   }
 
+  // Shortcut branches: their own asphalt ribbon (drawn under the main road where
+  // they merge), dashes, amber-railed walls, a SHORTCUT banner at the mouth and
+  // a checkpoint gate where the branch passes the middle gate.
+  _branchMeshes() {
+    this._roadMats = [this._roadMat];
+    if (!this.branches.length) return;
+    const mat = this._roadMat.clone();
+    mat.polygonOffset = true; mat.polygonOffsetFactor = 1; mat.polygonOffsetUnits = 1;
+    this._roadMats.push(mat);
+    const half = this.width / 2, H = 1.05;
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x0f1320, roughness: 0.7, metalness: 0.2, side: THREE.DoubleSide });
+    const railMat = new THREE.MeshBasicMaterial({ color: SHORTCUT_COLOR, side: THREE.DoubleSide });
+    registerGlow(this._glows, railMat, { dimColor: true, floor: 0.45 });
+    const dashMat = new THREE.MeshStandardMaterial({ color: 0xd5cb9f, roughness: 0.9 });
+    const flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+    const up = new THREE.Vector3(0, 1, 0);
+    for (const br of this.branches) {
+      const P = br.points, N = br.normals, Hh = br.heights, len = P.length;
+      // road ribbon
+      const pos = [], uvs = [], idx = [];
+      let v = 0;
+      for (let i = 0; i < len; i++) {
+        if (i) v += Math.hypot(P[i].x - P[i - 1].x, P[i].z - P[i - 1].z) / 10;
+        const y = Hh[i] + 0.015;
+        pos.push(P[i].x + N[i].nx * half, y, P[i].z + N[i].nz * half, P[i].x - N[i].nx * half, y, P[i].z - N[i].nz * half);
+        uvs.push(0, v, this.width / 10, v);
+      }
+      for (let i = 0; i < len - 1; i++) { const a0 = i * 2, b0 = a0 + 1, a1 = a0 + 2, b1 = a0 + 3; idx.push(a0, b0, a1, b0, b1, a1); }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(idx); geo.computeVertexNormals();
+      const road = new THREE.Mesh(geo, mat); road.receiveShadow = true; this.group.add(road);
+
+      // centre dashes, only where the branch is clear of the main road
+      const dashes = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.35, 3), dashMat, Math.ceil(len / 2));
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p3 = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+      let dc = 0;
+      for (let i = 0; i < len - 1; i += 2) {
+        if (this._inMain(P[i].x, P[i].z, 1)) continue;
+        q.setFromAxisAngle(up, Math.atan2(P[i + 1].x - P[i].x, P[i + 1].z - P[i].z)).multiply(flat);
+        p3.set(P[i].x, Hh[i] + 0.05, P[i].z); m.compose(p3, q, one); dashes.setMatrixAt(dc++, m);
+      }
+      dashes.count = dc; dashes.instanceMatrix.needsUpdate = true; this.group.add(dashes);
+
+      // walls: skip any segment whose ends sit on the main road
+      for (const s of [1, -1]) {
+        const wallPos = [], railPos = [], wIdx = [], inMain = [];
+        for (let i = 0; i < len; i++) {
+          const ex = P[i].x + N[i].nx * half * s, ez = P[i].z + N[i].nz * half * s, top = Hh[i] + H;
+          wallPos.push(ex, 0, ez, ex, top, ez);
+          railPos.push(ex, top, ez, ex, top + 0.065, ez);
+          inMain.push(this._inMain(ex, ez, -0.3));
+        }
+        for (let i = 0; i < len - 1; i++) {
+          if (inMain[i] || inMain[i + 1]) continue;
+          const a0 = i * 2, b0 = a0 + 1, a1 = a0 + 2, b1 = a0 + 3; wIdx.push(a0, b0, a1, b0, b1, a1);
+        }
+        if (!wIdx.length) continue;
+        const wg = new THREE.BufferGeometry();
+        wg.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3));
+        wg.setIndex(wIdx); wg.computeVertexNormals();
+        this.group.add(new THREE.Mesh(wg, wallMat));
+        const rg = new THREE.BufferGeometry();
+        rg.setAttribute('position', new THREE.Float32BufferAttribute(railPos, 3));
+        rg.setIndex(wIdx);
+        this.group.add(new THREE.Mesh(rg, railMat));
+      }
+
+      // overhead SHORTCUT banner just past the mouth, where the branch clears the main road
+      let si = 1;
+      while (si < len - 2 && this._inMain(P[si].x, P[si].z, 2)) si++;
+      si = Math.min(si + 1, len - 2);
+      this._overhead(P[si], P[si + 1], Hh[si], 'SHORTCUT', 'RISKY  •  NARROW  •  FAST', SHORTCUT_COLOR);
+
+      // checkpoint gate on the branch, matching the main-road middle gate
+      const g = Math.floor(this.waypoints.length * 0.5);
+      if (g > br.from && g < br.to) {
+        const k = Math.round((g - br.from) / (br.to - br.from) * (len - 1));
+        this._gateAt(P[k], P[Math.min(k + 1, len - 1)], Hh[k]);
+      }
+    }
+  }
+
+  // A banner on two posts spanning the road at `p`, facing along p -> next.
+  _overhead(p, next, h0, title, sub, color) {
+    const heading = Math.atan2(next.x - p.x, next.z - p.z), H = 5.2, half = this.width / 2 + 0.8;
+    const rx = Math.cos(heading), rz = -Math.sin(heading);
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x202633, metalness: 0.5, roughness: 0.6 });
+    for (const s of [-1, 1]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.3, H + h0, 8), postMat);
+      post.position.set(p.x + rx * half * s, (H + h0) / 2, p.z + rz * half * s);
+      this.group.add(post);
+    }
+    const tex = signTexture(title, sub, color);
+    const bannerMat = new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.7 });
+    registerGlow(this._glows, bannerMat, { floor: 0.35 });
+    const banner = new THREE.Mesh(new THREE.BoxGeometry(this.width + 1.6, 1.9, 0.3), bannerMat);
+    banner.position.set(p.x, h0 + H, p.z); banner.rotation.y = heading; this.group.add(banner);
+  }
+
+  _gateAt(p, next, gh) {
+    const heading = Math.atan2(next.x - p.x, next.z - p.z), H = 4.5, half = this.width / 2 + 0.6;
+    const rx = Math.cos(heading), rz = -Math.sin(heading);
+    this._gatePostMat ||= new THREE.MeshStandardMaterial({ color: 0x1a2030, roughness: 0.6 });
+    if (!this._gateBarMat) {
+      this._gateBarMat = new THREE.MeshStandardMaterial({ color: 0x0c1420, emissive: GATE_COLOR, emissiveIntensity: 0.8 });
+      registerGlow(this._glows, this._gateBarMat, { floor: 0.35 });
+    }
+    for (const s of [-1, 1]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, H, 6), this._gatePostMat);
+      post.position.set(p.x + rx * half * s, gh + H / 2, p.z + rz * half * s);
+      this.group.add(post);
+    }
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(this.width + 1.2, 0.5, 0.4), this._gateBarMat);
+    bar.position.set(p.x, gh + H, p.z); bar.rotation.y = heading; this.group.add(bar);
+  }
+
   _dashes() {
     const wp = this.waypoints, n = wp.length;
     const mat = new THREE.MeshStandardMaterial({ color: 0xd5cb9f, roughness: 0.9 });
@@ -232,7 +469,7 @@ export class Track {
     const corners = [];
     for (let i = 0; i < n; i++) {
       const a0 = this._normals[i], a1 = this._normals[(i + 1) % n];
-      if (a0.nx * a1.nx + a0.nz * a1.nz < 0.9994) corners.push(i);
+      if (a0.nx * a1.nx + a0.nz * a1.nz < 0.9994 && !this._mouthAt(i)) corners.push(i);
     }
     const geo = new THREE.BoxGeometry(1.0, 0.14, this.length / n * 0.96);
     const redMat = new THREE.MeshStandardMaterial({ color: 0xd21f2f, roughness: 0.6, emissive: 0x3a0608, emissiveIntensity: 0.4 });
@@ -272,8 +509,11 @@ export class Track {
         wallPos.push(ex, 0, ez, ex, top, ez);
         railPos.push(ex, top, ez, ex, top + 0.065, ez);
       }
+      const open = (i) => this.branches.length > 0 && this._inBranch(wallPos[i * 6], wallPos[i * 6 + 2], -0.3);
       for (let i = 0; i < n; i++) {
-        const a0 = i * 2, b0 = i * 2 + 1, a1 = ((i + 1) % n) * 2, b1 = ((i + 1) % n) * 2 + 1;
+        const j = (i + 1) % n;
+        if (open(i) || open(j)) continue;   // gap where a shortcut leaves or rejoins
+        const a0 = i * 2, b0 = i * 2 + 1, a1 = j * 2, b1 = j * 2 + 1;
         idx.push(a0, b0, a1, b0, b1, a1);
       }
       const wg = new THREE.BufferGeometry();
@@ -348,7 +588,18 @@ export class Track {
     registerGlow(this._glows, poolMat, { floor: 0 });
     const n = this.waypoints.length, off = this.width / 2 + 2.5;
     const pts = [];
-    for (let i = 0; i < n; i += this.lampStep) { const e = this.edgePoint(i, off); e.h = this.heights[i]; pts.push(e); }
+    for (let i = 0; i < n; i += this.lampStep) {
+      const e = this.edgePoint(i, off); e.h = this.heights[i];
+      if (!this._inBranch(e.x, e.z, 3)) pts.push(e);
+    }
+    // the shortcut is lit too (one side), so it reads as a real road at night
+    for (const br of this.branches) {
+      const P = br.points, N = br.normals, step = Math.max(2, this.lampStep);
+      for (let k = step; k < P.length - step; k += step) {
+        const x = P[k].x - N[k].nx * off, z = P[k].z - N[k].nz * off;
+        if (!this._inMain(x, z, 3) && !this._inBranch(x, z, 1)) pts.push({ x, z, h: br.heights[k] });
+      }
+    }
     const c = pts.length; if (!c) return;
     const poles = new THREE.InstancedMesh(poleGeo, poleMat, c), bulbs = new THREE.InstancedMesh(bulbGeo, bulbMat, c), pools = new THREE.InstancedMesh(poolGeo, poolMat, c);
     poles.castShadow = true;
@@ -372,16 +623,18 @@ export class Track {
   // asphalt into a mirror for the neon sky band, lamps and tail lights.
   setNightLevel(level, wet = false) {
     applyGlow(this._glows, level);
-    const m = this._roadMat;
-    if (!m) return;
+    for (const m of this._roadMats || [this._roadMat]) if (m) this._wetRoad(m, level, wet);
+  }
+
+  _wetRoad(m, level, wet) {
     if (wet) {
-      if (!m.roughnessMap) { m.roughnessMap = puddleTexture(); m.needsUpdate = true; }
+      if (!m.roughnessMap) { m.roughnessMap = this._puddles || (this._puddles = puddleTexture()); m.needsUpdate = true; }
       // toned down: a hint of wet sheen, not a mirror
       m.roughness = 0.95 - 0.08 * level;
       m.metalness = 0.04 + 0.06 * level;
       m.envMapIntensity = 0.55 + 0.15 * level;
     } else {
-      if (m.roughnessMap) { m.roughnessMap.dispose(); m.roughnessMap = null; m.needsUpdate = true; }
+      if (m.roughnessMap) { m.roughnessMap = null; m.needsUpdate = true; if (this._puddles && !(this._roadMats || []).some((r) => r.roughnessMap)) { this._puddles.dispose(); this._puddles = null; } }
       // glossier asphalt after dark so lamps and the sky band reflect off it
       m.roughness = 0.86 - 0.18 * level; m.metalness = 0.04 + 0.08 * level; m.envMapIntensity = 0.8;
     }
