@@ -162,13 +162,13 @@ SPEC = {
     roof=[(-2.12, 1.00), (-2.0, 1.40), (-1.75, 1.56), (-.9, 1.60), (.1, 1.60), (.5, 1.46), (1.0, 1.02), (1.15, .96)],
     flare=.20, flare_w=.74, shoulder=.10, gh=(.74, .62), boxy=True,
     side_glass=(-1.85, .55), screen=.45, rear_glass=-1.85),
-  'vector': dict(dx=5.4, zf=2.3, zr=-2.3, R=.46, track=None, axles=(-1.35, 1.35),
+  'vector': dict(dx=5.4, zf=2.3, zr=-2.3, R=.46, track=1.02, axles=(-1.35, 1.35),
     paint='ff2d6b', accent='22e3ff',
-    width=[(-2.3, .52), (-1.9, .70), (-1.0, .78), (.6, .76), (1.6, .62), (2.3, .30)],
-    bot=[(-2.3, .48), (-1.8, .40), (1.8, .40), (2.3, .50)],
-    deck=[(-2.3, .80), (-1.8, .88), (-1.0, .90), (.1, .86), (1.1, .76), (1.9, .62), (2.3, .54)],
+    width=[(-2.3, .80), (-1.95, .90), (-1.2, .94), (1.2, .93), (1.9, .84), (2.3, .60)],
+    bot=[(-2.3, .30), (-1.95, .20), (1.85, .17), (2.3, .23)],
+    deck=[(-2.3, .76), (-1.95, .86), (-1.0, .88), (.1, .84), (1.1, .74), (1.9, .60), (2.3, .46)],
     roof=[(-1.6, .86), (-1.0, 1.06), (-.3, 1.24), (.3, 1.25), (.9, 1.04), (1.4, .80)],
-    flare=0.0, flare_w=.8, shoulder=0.0, gh=(.56, .34),
+    flare=.20, flare_w=.82, shoulder=.18, gh=(.60, .36),
     side_glass=(-1.1, 1.2), screen=-1.1, rear_glass=-1.2, canopy=True),
 }
 
@@ -519,21 +519,20 @@ def d_drifter(S, M, b):
     exh(S, M, b, .50, .50, .065)
     wing(S, M, -2.02, 1.64, 1.45, .28, .24)
 
-POD = [(-1.75, .12), (-1.70, .17), (-1.0, .22), (.6, .21), (1.3, .15), (1.7, .04)]
-
 def d_vector(S, M, b):
+    # canopy coupe on real wheels: canopy skips common(), so add the aero bits here
+    splitter(S, M); diffuser(S, M); side_skirt(S, M)
     for s in (-1, 1):
-        tube('Pod', M['paint'], s * .86, .40, POD, 24, .9)
-        disc('PodGlow', M['accent'], fake(s * .86, .40, -1.75, (0, 0, -1)), .14, .03, -.005)
-        cube('PodBelly', M['carbon'], (s * .86, .22, -.2), (.22, .03, 2.6), .012)
-        for z in (-1.0, .9): cube('Strut', M['carbon'], (s * .70, .46, z), (.24, .05, .30), .015)
-        round_lamp('Thruster', M, rear(S, b, s * .26, .64), .10, .06, 'accent')
-        lamp('Head', M, top(S, b, s * .30, 1.95), (.20, .04, .12), 'y')
-        h = side(S, b, s, .56, 1.85)
+        lamp('Head', M, top(S, b, s * .48, 1.98), (.30, .05, .14), 'y')
+        h = top(S, b, s * .48, 2.12)
+        if h: plate('DRL', M['accent'], h, (.30, .02, .025), 'y', .022, .004)
+        lamp('Tail', M, rear(S, b, s * .54, .58), (.30, .07, .045), 'z', 'tail')
+        round_lamp('Thruster', M, rear(S, b, s * .18, .40), .07, .05, 'accent')
+        h = side(S, b, s, .42, 1.95)
         if h: plate('Canard', M['carbon'], h, (.16, .014, .20), 'x', .05, .004)
-    cross_strip('NoseLine', M['accent'], S, b, -.22, .22, 2.12, 2.15, 20, off=.004)
-    rear_strip('TailLine', M['accent'], S, b, -.46, .46, .72, .745, 32, off=.005)
-    underglow(S, M, .86, .17, -1.4, 1.4)
+    cross_strip('NoseLine', M['accent'], S, b, -.22, .22, 2.08, 2.11, 20, off=.004)
+    rear_strip('TailLine', M['tail'], S, b, -.40, .40, .68, .70, 32, off=.005)
+    underglow(S, M, .66, .13, -.80, .80)
     wing(S, M, -1.95, 1.10, 1.30, .26, .26, True, True)
 
 DETAILS = {'apex': d_apex, 'torrent': d_torrent, 'drifter': d_drifter, 'vector': d_vector}
@@ -613,7 +612,9 @@ def export(id):
     tmp.select_set(True, view_layer=vl); vl.objects.active = tmp
     path = os.path.join(ASSETS, 'car_%s.glb' % id)
     wm = bpy.context.window_manager
-    with bpy.context.temp_override(window=wm.windows[0], view_layer=vl, selected_objects=[tmp], active_object=tmp):
+    ov = dict(view_layer=vl, selected_objects=[tmp], active_object=tmp)
+    if wm.windows: ov['window'] = wm.windows[0]   # headless (-b) has no window
+    with bpy.context.temp_override(**ov):
         bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True,
                                   export_apply=True, export_yup=True, export_animations=False)
     me = tmp.data; bpy.data.objects.remove(tmp, do_unlink=True); bpy.data.meshes.remove(me)

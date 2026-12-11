@@ -103,11 +103,15 @@ export class Car {
     // disappears. `nightLevel` is 1 at night and ~0.18 at midday.
     const n = this.nightLevel;
     const braking = this._braking && this.fwdSpeed > 1;
-    this.tailMat.emissiveIntensity = braking ? 2.8 : (0.25 + 0.85 * n);
-    this.headMat.emissiveIntensity = 0.3 + 1.3 * n;
-    if (this.headHaloMat) this.headHaloMat.opacity = 0.55 * n;
+    // Lamps always read as lit (daytime running lights); night only makes them stronger.
+    this.tailMat.emissiveIntensity = braking ? 3.2 : (0.9 + 0.6 * n);
+    this.headMat.emissiveIntensity = 1.1 + 0.9 * n;
+    if (this.headHaloMat) this.headHaloMat.opacity = 0.25 + 0.5 * n;
     if (this.beamMat) this.beamMat.opacity = 0.42 * n * n;
-    if (this.tailHaloMat) this.tailHaloMat.opacity = braking ? 0.8 : 0.4 * n;
+    if (this.tailHaloMat) {
+      this.tailHaloMat.opacity = braking ? 1.0 : 0.3 + 0.4 * n;
+      this.tailHaloMat.size = (this._tailHaloSize || 0.95) * (braking ? 1.5 : 1);
+    }
     if (this.glowMat) {
       const base = this.nosActive ? 0.7 : (this.drifting ? 0.5 : 0.35);
       this.glowMat.opacity = base * (0.08 + 0.92 * n);

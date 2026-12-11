@@ -3,6 +3,7 @@
 // so physics, steering and wheel spin are untouched. Each GLB loads once and cars
 // clone it; geometry and the non-paint materials are shared, so cars never dispose them.
 import * as THREE from 'three';
+import { placeLampLights } from './car-lights.js';
 
 // The GLB shell replaces the modern body only; a classic-look car (Kestrel R) keeps its own shell.
 const USE_HERO_BODY = true;
@@ -68,6 +69,7 @@ export function setHeroBody(car, on, lod = false) {
     // (wheel pivots) and sprites (lamp halos) are kept either way.
     for (const c of car.body.children) if (c.isMesh) c.visible = !hero;
     if (car._hero) car._hero.visible = !!hero;
+    placeLampLights(car, hero ? car._hero : car.body);
   };
   if (!on || car._hero) { apply(); return; }
   if (car._heroLoading) return;

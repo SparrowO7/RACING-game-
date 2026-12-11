@@ -39,7 +39,8 @@ for (const spec of [...CARS, DEFAULT_SPEC]) for (const wheel of WHEELS) {
   const car = new Car({ spec, style: { wheels: wheel.id, glow: 0x22e3ff } });
   const hover = spec.body.profile === 'hover';
   // The classic model (Kestrel R) keeps separate wheel/brake groups, so it gets a bigger budget.
-  const classic = usesClassicBody(spec), MESH_BUDGET = classic ? 30 : 8, TRI_BUDGET = classic ? 20000 : 4000;
+  // +3 draws on every car for the lamp halos (2 tiny additive Points) and the headlight pool.
+  const classic = usesClassicBody(spec), MESH_BUDGET = classic ? 33 : 11, TRI_BUDGET = classic ? 20000 : 4000;
   assert.equal(car._wheels.length, hover ? 0 : 4); assert.equal(car._frontPivots.length, hover ? 0 : 2);
   car.fwdSpeed = 20; car.steer = 0.3; car.syncVisuals(0.1);
   assert(car._wheels.every(w => w.rotation.x !== 0));
