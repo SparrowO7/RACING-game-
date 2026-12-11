@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { skyTextureFor, timeById, DEFAULT_TIME, registerGlow, applyGlow } from './timeofday.js';
 import { qualityById } from './quality.js';
 import { buildDistrict } from './scenery.js';
+import { buildUltraDressing } from './ultra-dressing.js';
 
 const _DUMMY = new THREE.Object3D();
 const BOX = new THREE.BoxGeometry(1, 1, 1);
@@ -275,6 +276,7 @@ export class World {
     this._infield(group, track, theme, accent);
     if (theme.district !== 'canyon') this._skyline(group, track);
     buildDistrict(group, track, theme, this.q, this._cityGlows);
+    if (this.q.ultra) buildUltraDressing(group, track, theme, this._cityGlows);
     this._flushBatches(group);
 
     this.cityGroup = group;
