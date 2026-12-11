@@ -32,6 +32,9 @@ export class Input {
     this._queued = new Set();
 
     this._onDown = (e) => {
+      // Typing in a text box (the room code): let the letters through and don't drive the car.
+      const t = e.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
       if (RELEVANT.has(e.code)) e.preventDefault();
       if (!this.keys.has(e.code)) this._queued.add(e.code);
       this.keys.add(e.code);
