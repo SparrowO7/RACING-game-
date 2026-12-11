@@ -309,7 +309,7 @@ export class Game {
     if (this.track) { this.scene.remove(this.track.group); this.track.dispose(); }
     this.track = new Track({
       rx: m.rx, rz: m.rz, width: m.width, shape: m.shape, name: m.name, accent: m.accent, elev: m.elev,
-      lampStep: qualityById(this.qualityId).lampStep,
+      lampStep: qualityById(this.qualityId).lampStep, shortcuts: m.shortcuts,
     });
     this.scene.add(this.track.group);
     this.world.buildCity(this.track, m);
@@ -965,7 +965,7 @@ export class Game {
       this._sendConfig();
       n.send({ t: 'start' });
       this._netRestart();
-      this.netStatus = 'Online 1v1 — you are HOST';
+      this.netStatus = 'Online 1v1 — you are HOST' + (this.net.viaRelay ? ' · via relay' : '');
       this.ui?.refresh();
     });
     n.on('config', (m) => {
@@ -978,7 +978,7 @@ export class Game {
         this.mode = 'online';
         this.loadMap(m.mapIndex);
       } finally { this._applyingNet = false; }
-      this.netStatus = 'Online 1v1 — you are GUEST';
+      this.netStatus = 'Online 1v1 — you are GUEST' + (this.net.viaRelay ? ' · via relay' : '');
       this.ui?.refresh();
     });
     n.on('start', () => { if (n.role === 'guest') this._netRestart(); });
@@ -1023,7 +1023,7 @@ export class Game {
   _netTick(raw) {
     if (!this.net.connected) return;
     this._netAcc = (this._netAcc || 0) + raw;
-    if (this._netAcc < 0.05) return;
+    if (this._netAcc < this.net.sendInterval) return;
     this._netAcc = 0;
     const c = this.players[0]?.car;
     if (!c) return;
@@ -1040,7 +1040,7 @@ export class Game {
     const R = this.remote;
     if (!R || !R.buf.length) return;
     const car = R.car, b = R.buf;
-    const t = performance.now() - 100;
+    const t = performance.now() - this.net.interpDelay;
     while (b.length > 2 && b[1].rt <= t) b.shift();
     let a = b[0], z = b[1] || b[0];
     let k = z.rt > a.rt ? clamp((t - a.rt) / (z.rt - a.rt), 0, 1) : 1;
