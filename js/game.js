@@ -314,7 +314,8 @@ export class Game {
     for (const r of this.remotes || []) cars.push(r.car);
     this.race.setup(this.track, this.totalLaps, cars);
     for (const p of this.players) p.chain = this.track.drift ? new DriftChain() : null;
-    this.bestLap = loadBest(MAPS[this.mapIndex].name);
+    this.recordKey = MAPS[this.mapIndex].recordKey ?? this.track.name;
+    this.bestLap = loadBest(this.recordKey);
     this._newRecord = false;
     this._flashLap('');
     this._finishShown = false;
@@ -330,7 +331,7 @@ export class Game {
     if (this.track) { this.scene.remove(this.track.group); this.track.dispose(); }
     this.track = new Track({
       rx: m.rx, rz: m.rz, width: m.width, shape: m.shape, name: m.name, accent: m.accent, elev: m.elev,
-      lampStep: qualityById(this.qualityId).lampStep, shortcuts: m.shortcuts, drift: m.drift,
+      lampStep: qualityById(this.qualityId).lampStep, shortcuts: m.shortcuts, drift: m.drift, flyovers: m.flyovers,
     });
     this.scene.add(this.track.group);
     this.world.buildCity(this.track, m);
@@ -752,7 +753,7 @@ export class Game {
       car._smokeT = 0.03;
       const puff = car.driftHard ? 0.52 : 0.38;
       for (const side of [-1.02, 1.02]) {
-        this.particles.emit(rearX + rx * side, 0.3, rearZ + rz * side, {
+        this.particles.emit(rearX + rx * side, car.position.y + 0.3, rearZ + rz * side, {
           color: 0xdcdce6, opacity: puff, life: 0.65, scale: 0.55, grow: 2.6,
           vx: (Math.random() - 0.5) * 1.4 - fx * 1.8, vy: 0.8 + Math.random() * 0.7, vz: (Math.random() - 0.5) * 1.4 - fz * 1.8,
         });
@@ -762,16 +763,16 @@ export class Game {
     // nitrous flame out of the exhausts
     if (car.nosActive) {
       for (const side of [-0.4, 0.4]) {
-        this.particles.emit(car.position.x - fx * 2.4 + rx * side, 0.35, car.position.z - fz * 2.4 + rz * side, {
+        this.particles.emit(car.position.x - fx * 2.4 + rx * side, car.position.y + 0.35, car.position.z - fz * 2.4 + rz * side, {
           color: 0x66ccff, opacity: 0.8, life: 0.2, scale: 0.3, grow: 0.7,
           vx: -fx * 7, vy: 0.5, vz: -fz * 7,
         });
         // white-hot core and a longer violet afterglow trail
-        this.particles.emit(car.position.x - fx * 2.3 + rx * side, 0.33, car.position.z - fz * 2.3 + rz * side, {
+        this.particles.emit(car.position.x - fx * 2.3 + rx * side, car.position.y + 0.33, car.position.z - fz * 2.3 + rz * side, {
           color: 0xeef8ff, opacity: 0.95, life: 0.08, scale: 0.18, grow: 0.4,
           vx: -fx * 9, vy: 0.2, vz: -fz * 9,
         });
-        if (Math.random() < 0.5) this.particles.emit(car.position.x - fx * 2.6 + rx * side, 0.4, car.position.z - fz * 2.6 + rz * side, {
+        if (Math.random() < 0.5) this.particles.emit(car.position.x - fx * 2.6 + rx * side, car.position.y + 0.4, car.position.z - fz * 2.6 + rz * side, {
           color: 0xb066ff, opacity: 0.28, life: 0.35, scale: 0.22, grow: 0.9,
           vx: -fx * 3 + (Math.random() - 0.5), vy: 0.7, vz: -fz * 3 + (Math.random() - 0.5),
         });
@@ -781,14 +782,14 @@ export class Game {
 
   _sparks(car) {
     const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
-    this._sparksAt(car.position.x + fx * 2.4, car.position.z + fz * 2.4, 1);
+    this._sparksAt(car.position.x + fx * 2.4, car.position.z + fz * 2.4, 1, car.position.y);
   }
 
-  _sparksAt(x, z, strength = 1) {
+  _sparksAt(x, z, strength = 1, height = 0) {
     const count = Math.max(3, Math.round(8 * strength));
     const spread = 5 + 5 * strength;
     for (let i = 0; i < count; i++) {
-      this.particles.emit(x, 0.6, z, {
+      this.particles.emit(x, height + 0.6, z, {
         color: 0xff8a3d, opacity: 0.9, life: 0.4, scale: 0.22, grow: 0.5,
         vx: (Math.random() - 0.5) * spread, vy: 1 + Math.random() * 3, vz: (Math.random() - 0.5) * spread,
       });
@@ -856,7 +857,7 @@ export class Game {
 
     for (const hit of contacts) {
       if (hit.impact < 2) continue;                 // ignore gentle rubbing
-      this._sparksAt(hit.x, hit.z, Math.min(hit.impact / 14, 1));
+      this._sparksAt(hit.x, hit.z, Math.min(hit.impact / 14, 1), hit.a?.position.y);
       for (const p of this.players) {
         if (p.car !== hit.a && p.car !== hit.b) continue;
         p.camera.addShake(Math.min(0.5, hit.impact / 26));
@@ -942,7 +943,7 @@ export class Game {
     if (record) {
       this.bestLap = e.lastLap;
       this._newRecord = true;
-      saveBest(MAPS[this.mapIndex].name, e.lastLap);
+      saveBest(this.recordKey, e.lastLap);
     }
     if (this.mode === 'online') this._sendRace({ t:'lap', lap:e.lap });
     const who = this.mode === 'coop' ? (e.car === this.players[0].car ? 'P1 · ' : 'P2 · ') : '';

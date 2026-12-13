@@ -6,9 +6,8 @@
 // gates, lamps, the radar, and the boundary constraint) works off the resampled
 // centerline plus its outward normals, so a new shape needs no other changes.
 //
-// Control points arrive as [angleDeg, radiusFactor] pairs scaled by (rx, rz). Keeping
-// them in increasing-angle order around the centre guarantees a simple closed loop that
-// can't self-intersect, which keeps the ribbon mesh and the lap logic valid.
+// At a flyover the two routes share x/z but never road height. Keep
+// waypoint searches, barriers, and bridge supports on the correct deck.
 
 import * as THREE from 'three';
 import { controlPoints, splineLoop, loopNormals, loopBounds, elevationProfile } from './trackgeom.js';
@@ -98,6 +97,7 @@ export class Track {
   constructor(config = {}) {
     this.name = config.name || 'Street Circuit';
     this.drift = !!config.drift;
+    this.flyovers = config.flyovers || 0;
     this.accent = config.accent ?? RAIL_INNER;
     this.width = config.width ?? 24;
     this.lampStep = config.lampStep ?? 11;   // from the quality preset
@@ -157,13 +157,17 @@ export class Track {
   // Nearest centerline index, searched locally around the last known index for speed.
   _nearestIdx(x, z, car) {
     const wp = this.waypoints, n = wp.length;
+    // The previous physics step (or network snapshot) already has the deck
+    // height. Weight it enough to distinguish even the outermost drift line.
+    const y = this.flyovers ? car?.position.y : undefined;
     const hint = car ? this._lastIdx.get(car) : undefined;
     let best = 0, bd = Infinity;
     if (hint !== undefined) {
       const span = 24;
       for (let k = -span; k <= span; k++) {
         const i = ((hint + k) % n + n) % n;
-        const dx = wp[i].x - x, dz = wp[i].z - z, d = dx * dx + dz * dz;
+        const dy = y == null ? 0 : 2 * (this.heights[i] - y);
+        const dx = wp[i].x - x, dz = wp[i].z - z, d = dx * dx + dz * dz + dy * dy;
         if (d < bd) { bd = d; best = i; }
       }
       // if the local window clearly lost the car, fall back to a full scan
@@ -171,7 +175,8 @@ export class Track {
     }
     bd = Infinity;
     for (let i = 0; i < n; i++) {
-      const dx = wp[i].x - x, dz = wp[i].z - z, d = dx * dx + dz * dz;
+      const dy = y == null ? 0 : 2 * (this.heights[i] - y);
+      const dx = wp[i].x - x, dz = wp[i].z - z, d = dx * dx + dz * dz + dy * dy;
       if (d < bd) { bd = d; best = i; }
     }
     if (car) this._lastIdx.set(car, best);
@@ -349,6 +354,7 @@ export class Track {
 
   _build() {
     this._ribbon();
+    if (this.flyovers) this._bridges();
     this._branchMeshes();
     this._dashes();
     this._kerbs();
@@ -365,6 +371,36 @@ export class Track {
     const mesh = new THREE.Mesh(geo, this._roadMat = new THREE.MeshStandardMaterial({ color: 0xb2bac5, map: asphaltTexture(), vertexColors: true, roughness: 0.82, metalness: 0.08, side: THREE.DoubleSide }));
     mesh.receiveShadow = true;
     this.group.add(mesh);
+  }
+
+  // One continuous soffit and a single batch of concrete piers. Keep the
+  // whole pier footprint clear of any road that runs underneath the deck.
+  _bridges() {
+    const wp = this.waypoints, n = wp.length, half = this.width / 2;
+    const pos = [], idx = [], supports = [];
+    const material = new THREE.MeshStandardMaterial({color:0x374155, roughness:.92, side:THREE.DoubleSide});
+    for (let i=0; i<n; i++) {
+      const h = this.heights[i], a = i*2, b = ((i+1)%n)*2;
+      for (const side of [-half,half]) {
+        const p = this.innerPoint(i,side);
+        pos.push(p.x, h-1.1, p.z);
+      }
+      if (h>0 || this.heights[b/2]>0) idx.push(a,a+1,b,a+1,b+1,b);
+      if (i%7 || h<2) continue;
+      const p = wp[i];
+      if (wp.some((q,j) => this.heights[j] < h-2 &&
+          Math.hypot(p.x-q.x,p.z-q.z) < half+8)) continue;
+      const matrix = new THREE.Matrix4().makeRotationY(this.poseAt(i).heading);
+      matrix.scale(new THREE.Vector3(10,h-0.5,2.5)).setPosition(p.x,(h-0.5)/2,p.z);
+      supports.push(matrix);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const piers = new THREE.InstancedMesh(new THREE.BoxGeometry(),material,supports.length);
+    supports.forEach((m,i)=>piers.setMatrixAt(i,m));
+    this.group.add(new THREE.Mesh(geo,material),piers);
   }
 
   // Shortcut branches: their own asphalt ribbon (drawn under the main road where
@@ -559,7 +595,8 @@ export class Track {
         const p = wp[i], nrm = this._normals[i];
         const ex = p.x + nrm.nx * half * sideSign, ez = p.z + nrm.nz * half * sideSign;
         const top = this.heights[i] + H;   // on a flyover the wall becomes the bridge side
-        wallPos.push(ex, 0, ez, ex, top, ez);
+        const base = this.flyovers ? Math.max(0, this.heights[i] - 1.1) : 0;
+        wallPos.push(ex, base, ez, ex, top, ez);
         railPos.push(ex, top, ez, ex, top + 0.065, ez);
       }
       const masks=this.branches.map(br=>ribbonEdges(br.points,br.normals,half,false));
@@ -583,7 +620,7 @@ export class Track {
     const pose = this.poseAt(0, 0);
     const band = new THREE.Mesh(new THREE.PlaneGeometry(this.width, 3),
       new THREE.MeshStandardMaterial({ map: checkerTexture(), roughness: 0.8 }));
-    band.rotation.x = -Math.PI / 2; band.rotation.z = -pose.heading;
+    band.rotation.x = -Math.PI / 2; band.rotation.z = pose.heading;
     band.position.set(pose.x, this.heights[0] + 0.06, pose.z);
     this.group.add(band);
   }
@@ -653,8 +690,10 @@ export class Track {
     poles.castShadow = true;
     const m = new THREE.Matrix4(), haloPos = new Float32Array(c * 3);
     pts.forEach((e, k) => {
-      // poles stand on the ground and stretch to clear a raised road
-      m.makeScale(1, (6 + e.h) / 6, 1).setPosition(e.x, (6 + e.h) / 2, e.z); poles.setMatrixAt(k, m);
+      // Bridge lamps start on the sidewalk, above any lower traffic.
+      const base = this.flyovers ? e.h : 0;
+      const poleHeight = 6 + e.h - base;
+      m.makeScale(1, poleHeight / 6, 1).setPosition(e.x, base + poleHeight / 2, e.z); poles.setMatrixAt(k, m);
       m.makeTranslation(e.x, e.h + 6, e.z); bulbs.setMatrixAt(k, m);
       m.makeTranslation(e.x, e.h + 0.07, e.z); pools.setMatrixAt(k, m);
       haloPos[k * 3] = e.x; haloPos[k * 3 + 1] = e.h + 5.95; haloPos[k * 3 + 2] = e.z;

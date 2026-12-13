@@ -3,7 +3,7 @@
 // A self-intersecting or self-touching centerline silently breaks three things at once:
 // the asphalt ribbon triangulates into a knot, Track.constrain() can snap a car across to
 // a different part of the lap, and the checkpoint lap counter can be skipped. So we check:
-//   1. no two non-adjacent centerline segments cross
+//   1. crossings must match the declared flyover count and have vertical clearance
 //   2. no two distant points come closer than the full track width (sections overlapping)
 //   3. corner radius stays drivable (a hairpin tighter than the car can turn is unfair)
 //   4. sample spacing is uniform (physics, kerbs and dashes all assume it)
@@ -50,7 +50,9 @@ for (const m of MAPS) {
       if (segmentsCross(a1, a2, b1, b2)) crossings++;
     }
   }
-  if (crossings) problems.push(`${crossings} self-intersection(s)`);
+  if (crossings !== (m.flyovers ?? 0)) problems.push(`${crossings} crossings, expected ${m.flyovers ?? 0}`);
+  const heights = elevationProfile(n, m.elev);
+  let clearance = Infinity;
 
   // 2. distant sections crowding each other (would let cars jump between them).
   // Separation must be measured against the ALONG-LAP distance, taking the wrap-around
@@ -63,6 +65,13 @@ for (const m of MAPS) {
       const along = Math.min(j - i, n - (j - i));
       if (along < skip) continue;
       const d = Math.hypot(points[i].x - points[j].x, points[i].z - points[j].z);
+      // Every pair of nearby samples must have room for the lower road,
+      // chase camera, lamps and the upper slab, including off-centre lines.
+      if (m.flyovers && d < minSep) {
+        const gap = Math.abs(heights[i]-heights[j]);
+        clearance = Math.min(clearance,gap);
+        if (gap >= 8) continue;
+      }
       if (d < closest) closest = d;
       if (d < minSep) tooClose++;
     }
@@ -103,7 +112,7 @@ for (const m of MAPS) {
   // 6. elevation: gentle ramps, flat start (cars spawn at y = 0)
   let maxGrade = 0, maxH = 0;
   if (m.elev) {
-    const h = elevationProfile(n, m.elev);
+    const h = heights;
     for (let i = 0; i < n; i++) {
       const a = points[i], b = points[(i + 1) % n];
       const g = Math.abs(h[(i + 1) % n] - h[i]) / Math.hypot(b.x - a.x, b.z - a.z);
@@ -158,6 +167,7 @@ for (const m of MAPS) {
     `${Math.round(length)}m  ${n} pts  minR ${minR === Infinity ? '-' : minR.toFixed(0) + 'm'}  ` +
     `extent ${bounds.extent.x.toFixed(0)}x${bounds.extent.z.toFixed(0)}` +
     (m.elev ? `  elev ${maxH.toFixed(1)}m @${(maxGrade * 100).toFixed(1)}%` : '') +
+    (crossings ? `  ${crossings} flyovers (min deck gap ${clearance.toFixed(1)}m)` : '') +
     (scInfo.length ? `  shortcut ${scInfo.join(',')}` : '') +
     (ok ? '' : '\n      -> ' + problems.join('; '))
   );

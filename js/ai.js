@@ -377,7 +377,7 @@ export class AIController {
       const c = this.car, h = c.heading;
       const reach = 25 + this.aggression * 20 + v * 0.8;
       for (const o of list) {
-        if (!o || o === c) continue;
+        if (!o || o === c || Math.abs(o.position.y - c.position.y) > 5) continue;
         const f = this._fwdOf(o.position.x, o.position.z);
         if (f < -6 || f > reach) continue;
         const sideX = (o.position.x - c.position.x) * Math.cos(h) - (o.position.z - c.position.z) * Math.sin(h);

@@ -355,7 +355,9 @@ export function resolveCarCollisions(cars) {
 
       // cheap reject before the 4 circle-pair tests
       const cdx = b.position.x - a.position.x, cdz = b.position.z - a.position.z;
-      if (cdx * cdx + cdz * cdz > 36) continue;   // 6 m apart: nothing can touch
+      if (cdx * cdx + cdz * cdz > 36) continue;
+      // Same coordinates on separate flyover decks are not a contact.
+      if (Math.abs(a.position.y - b.position.y) > 2.5) continue;
 
       const afx = Math.sin(a.heading), afz = Math.cos(a.heading);
       const bfx = Math.sin(b.heading), bfz = Math.cos(b.heading);

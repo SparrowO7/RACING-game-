@@ -241,7 +241,7 @@ export function dressRoad(track) {
   const pavement = new THREE.MeshStandardMaterial({ color: 0x515b66, roughness: 0.9 });
   const stripe = new THREE.MeshStandardMaterial({ color: 0xe0e5e4, roughness: 0.63, emissive: 0x101519 });
   for (const side of [-1, 1]) {
-    ribbonBand(track, side * (half + 0.12), side * (half + 4.2), 0.12, pavement, false, true); // ground-level footpath
+    ribbonBand(track, side * (half + 0.12), side * (half + 4.2), 0.12, pavement, !!track.flyovers, true); // follow flyover decks
     ribbonBand(track, side * (half - 1.3), side * (half - 1.12), 0.052, stripe, true, true);
   }
   const postMat = new THREE.MeshStandardMaterial({ color: 0x677887, roughness: 0.4, metalness: 0.7 });

@@ -1,10 +1,11 @@
+const mix = (a,b,t) => [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+const distance = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1]);
+
 // Street plans in metres [x,z,corner trim]. Round junctions before converting
 // to the polar control points expected by the track, minimap and AI.
 function layout(vertices) {
   const points = [];
   const at = i => vertices[(i+vertices.length)%vertices.length];
-  const mix = (a,b,t) => [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
-  const distance = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1]);
   const corners = vertices.map((v,i)=>{
     const trim = v[2] ?? 55;
     const offset = p => mix(v,p,Math.min(.49,trim/distance(v,p)));
@@ -20,6 +21,10 @@ function layout(vertices) {
     const run=Math.max(1,Math.round(distance(b,next)/7));
     for(let j=0;j<run;j++) points.push(mix(b,next,j/run));
   }
+  return polarLoop(points);
+}
+
+function polarLoop(points) {
   // Even control point spacing avoids overshoot where a straight joins a bend.
   const cum=[0];
   points.push(points[0]);
@@ -34,39 +39,31 @@ function layout(vertices) {
   });
 }
 
-// Tangent circular arcs keep the slide predictable. Each group of esses
-// returns to the same heading with no straight between direction changes.
+// The grid is partway up the left diagonal. Each vertex carries a bend
+// radius in metres. Tangent arcs let the driver hold one steering angle
+// through each hairpin and the two shoulders of the upper loop.
 function driftDocks() {
-  let x = -156, z = -142, heading = 0;
-  const shape = [];
-  function section(length, angle = 0) {
-    const steps = Math.ceil(length / 6);
-    const delta = angle / steps;
-    const stride = angle ? 2 * length / angle * Math.sin(delta / 2) : length / steps;
-    for (let i = 0; i < steps; i++) {
-      shape.push([Math.atan2(z, x) * 180 / Math.PI, Math.hypot(x, z)]);
-      x += stride * Math.cos(heading + delta / 2);
-      z += stride * Math.sin(heading + delta / 2);
-      heading += delta;
+  const corners = [
+    [-330, -74, 41], [244, -74, 49], [170, 306, 37],
+    [-156, -280, 84], [151, -280, 84], [-120, 228, 38],
+  ];
+  const angle = (a,b) => Math.atan2(b[1]-a[1], b[0]-a[0]);
+  const offset = (p,h,d) => [p[0]+d*Math.cos(h), p[1]+d*Math.sin(h)];
+  const start = offset(corners[5], angle(corners[5],corners[0]), 133);
+  const samples = [start];
+  for (const [i,v] of corners.entries()) {
+    const from = angle(corners.at(i-1),v);
+    const to = angle(v,corners[(i+1)%corners.length]);
+    const turn = Math.atan2(Math.sin(to-from), Math.cos(to-from));
+    const r = v[2], side = Math.sign(turn);
+    const entry = offset(v,from,-r*Math.tan(Math.abs(turn)/2));
+    const centre = offset(entry,from+side*Math.PI/2,r);
+    const steps = Math.ceil(r*Math.abs(turn)/2);
+    for (let k=0;k<=steps;k++) {
+      samples.push(offset(centre,from-side*Math.PI/2+turn*k/steps,r));
     }
   }
-  const arc = (radius, degrees) => section(radius * Math.abs(degrees) * Math.PI / 180, degrees * Math.PI / 180);
-  section(100);
-  for (const angle of [52, -104, 104, -104, 52]) arc(44, angle);
-  section(24);
-  arc(56, 180);
-  section(x - 38);
-  arc(37, -180);
-  section(130);
-  arc(51, 180);
-  section(68);
-  for (const angle of [63, -126, 63]) arc(53, angle);
-  section(x + 223);
-  arc(88, 90);
-  section(112);
-  arc(88, 90);
-  section(67);
-  return shape;
+  return polarLoop(samples);
 }
 
 export const MAPS = [
@@ -102,6 +99,10 @@ export const MAPS = [
   {
     name:'Drift Docks', district:'harbor', rx:1, rz:1, width:26, laps:2,
     sky:0x171237, accent:0xb5ff39, ground:0x141622, infield:'industrial', palms:false,
-    drift:true, shape:driftDocks(),
+    drift:true, shape:driftDocks(), recordKey:'Drift Docks - Triple Crossing',
+    // Left to right on the middle deck, up the high diagonal, back at street level.
+    flyovers:3, elev:[[0,0],[.108,0],[.174,9.5],[.252,9.5],[.318,0],
+      [.325,0],[.404,9.5],[.456,9.5],[.534,19],[.61,19],
+      [.682,9.5],[.736,9.5],[.805,0],[1,0]],
   },
 ];

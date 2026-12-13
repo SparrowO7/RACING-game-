@@ -71,6 +71,24 @@ export class Minimap {
     ctx.stroke();
     ctx.globalAlpha = 1;
 
+    // Trace the next stretch across stacked decks so the driver can tell
+    // which exit to follow even when all three crossings fit on the radar.
+    if (t.flyovers) {
+      const start = t.progressIndex(player);
+      const end = Math.round(145 * wp.length / t.length);
+      ctx.beginPath();
+      for (let k=0; k<=end; k++) {
+        const p = wp[(start+k)%wp.length];
+        ctx.lineTo(p.x,p.z);
+      }
+      ctx.lineWidth = t.width + 3/this.scale;
+      ctx.strokeStyle = '#091123';
+      ctx.stroke();
+      ctx.lineWidth = t.width * .85;
+      ctx.strokeStyle = accent;
+      ctx.stroke();
+    }
+
     // shortcut branches (amber, thinner than the main road)
     if (t.branches?.length) {
       for (const br of t.branches) {

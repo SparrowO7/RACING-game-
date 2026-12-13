@@ -28,7 +28,15 @@ function circuitDiagram(map) {
   const forks = map.shortcuts || [];
   const branches = shortcutIndices(forks,n).map(({a,b},i)=>
     branchPath(points,loopNormals(points),null,a,b,{k:forks[i].k ?? .5})).filter(Boolean);
-  const markers = [0,.13,.45,.8].map(f=>{
+  // At Drift Docks the last sector goes under both of the earlier ones.
+  // Stroke each deck in height order so the gaps read as bridges.
+  const sectors = ['#ff527f','#ffce54','#40e5fa'].map((color,i)=>{
+    const d = path(loop.slice(Math.round(n*i/3),Math.round(n*(i+1)/3)+1));
+    const edge = map.flyovers ? '<path d="'+d+'" fill="none" stroke="#020714" stroke-width="15" stroke-linejoin="round"/>' : '';
+    return edge+'<path d="'+d+'" fill="none" stroke="'+color+'" stroke-width="10" stroke-linejoin="round"/>';
+  });
+  if (map.flyovers) sectors.unshift(sectors.pop());
+  const markers = (map.flyovers ? [0,.135,.397,.717] : [0,.13,.45,.8]).map(f=>{
     const k=Math.round(f*n), [x,y]=xy(points[k]), [u,v]=xy(loop[k+1]);
     const angle=Math.atan2(v-y,u-x)*180/Math.PI;
     const symbol=k ? '<path fill="#081223" d="M-5 -4L5 0L-5 4L-2 0Z"/>' :
@@ -38,8 +46,7 @@ function circuitDiagram(map) {
   const svg = '<svg role="img" aria-label="'+map.name+' circuit layout" viewBox="0 0 320 192">'+
     branches.map(b=>'<path d="'+path(b.points)+'" fill="none" stroke="#c1cce0" stroke-dasharray="5 4" stroke-width="2.6"/>').join('')+
     '<path d="'+path(points)+'Z" stroke="#020714" fill="none" stroke-width="15" stroke-linejoin="round"/>'+
-    ['#ff527f','#ffce54','#40e5fa'].map((color,i)=>
-      '<path d="'+path(loop.slice(Math.round(n*i/3),Math.round(n*(i+1)/3)+1))+'" fill="none" stroke="'+color+'" stroke-width="10" stroke-linejoin="round"/>').join('')+
+    sectors.join('')+
     markers.join('')+'</svg>';
   return {svg, distance:(length/1000).toFixed(2)+' km'};
 }

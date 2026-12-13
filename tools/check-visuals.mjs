@@ -3,6 +3,8 @@ import { usesClassicBody } from '../js/vehicle-design.js';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { CARS, WHEELS, DEFAULT_SPEC } from '../js/cars.js';
+import { Race } from '../js/race.js';
+import { resolveCarCollisions } from '../js/physics.js';
 import { MAPS } from '../js/maps.js';
 import { TIMES } from '../js/timeofday.js';
 const context = new Proxy({
@@ -14,6 +16,31 @@ globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext:
 const { Car } = await import('../js/car.js');
 const { Track } = await import('../js/track.js');
 const { World } = await import('../js/world.js');
+// Drive each edge of the deck through every crossing. Check both ordinary
+// progress and a fresh position snapshot with no previous waypoint hint.
+function checkFlyovers(track) {
+  const car = {position:{},vel:{x:0,z:0},isPlayer:true};
+  const race = new Race();
+  race.setup(track,2,[car]);
+  race.phase = 'racing';
+  for (const side of [-1,1]) {
+    for (let i=0; i<track.waypoints.length; i++) {
+      const p = track.innerPoint(i,side*(track.width/2-1.6));
+      car.position = {...p,y:track.heights[i]};
+      car.heading = track.poseAt(i).heading;
+      assert.equal(track.progressIndex({position:car.position}), i, 'lost deck on new snapshot');
+      track.constrain(car);
+      assert.equal(track.progressIndex(car),i,'jumped across flyover');
+      assert(Math.abs(car.position.y-track.heights[i])<.15,'wrong deck height');
+      race.update(.1);
+    }
+  }
+  assert.equal(race.entries[0].lap,2);
+  assert.equal(race.phase,'finished');
+  const above = {...car,position:{...car.position,y:car.position.y+9.5}};
+  assert.equal(resolveCarCollisions([car,above]).length,0,'collision through bridge');
+}
+
 function checkGeometry(root) {
   let meshes = 0;
   root.updateMatrixWorld(true);
@@ -61,6 +88,7 @@ for (const quality of ['low', 'medium', 'high']) {
   for (const map of MAPS) {
     const track = new Track(map); world.buildCity(track, map);
     for (const time of TIMES) { world.applyTime(time, map); track.setNightLevel(time.nightLevel); }
+    if (map.flyovers && quality === 'high') checkFlyovers(track);
     const road = checkGeometry(track.group), scenery = checkGeometry(world.cityGroup);
     assert(road < 400 && scenery < 1300, `unexpected scene growth: ${road}/${scenery}`);
     console.log(`PASS  ${quality.padEnd(6)} ${map.name.padEnd(20)} road ${road}, scenery ${scenery}`);
