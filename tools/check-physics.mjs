@@ -7,6 +7,7 @@
 import { stepVehicle, resolveCarCollisions, CAR, tyreForce } from '../js/physics.js';
 import { AIController } from '../js/ai.js';
 import { MAPS } from '../js/maps.js';
+import { DriftChain } from '../js/race.js';
 import { controlPoints, splineLoop } from '../js/trackgeom.js';
 import { CARS, carById, gearsFor } from '../js/cars.js';
 
@@ -15,6 +16,24 @@ const check = (name, pass, detail = '') => {
   console.log(`${pass ? 'PASS' : 'FAIL'}  ${name}${detail ? '  (' + detail + ')' : ''}`);
   if (!pass) failures++;
 };
+
+for (const hz of [30, 60, 120]) {
+  const chain = new DriftChain();
+  const slide = (side, seconds) => {
+    for (let i=0; i<Math.round(hz*seconds); i++) {
+      chain.update({drifting:!!side, fwdSpeed:18, speed:20, latSpeed:side*9, slipAngle:.45},1/hz);
+    }
+  };
+  slide(1,1); slide(0,.8); slide(-1,.1); slide(1,.4);
+  check('Drift Docks: ignore short flick at '+hz+' Hz',chain.multiplier===1);
+  for (const side of [-1,1,-1,1,-1]) { slide(0,.5); slide(side,.5); }
+  check('Drift Docks: transitions cap at 5x', chain.multiplier===5);
+  const best=chain.best;
+  slide(0,1.5);
+  check('Drift Docks: timeout keeps personal best', best>0 && chain.best===best && !chain.score && chain.multiplier===1);
+  slide(1,.5); chain.end();
+  check('Drift Docks: broken chain', chain.score===0 && chain.best===best);
+}
 
 // Minimal stand-in for Car: just the state physics.js reads and writes.
 function makeCar(specId = 'vector') {
@@ -403,6 +422,39 @@ for (const map of MAPS) {
   }
   check(`AI completes ${map.name}`, laps >= 1 && maxError < map.width / 2 - 1,
     `${laps} laps, max centreline distance ${maxError.toFixed(2)} m`);
+}
+
+// Compare the player helpers with the unassisted chassis at identical inputs.
+for (const spec of CARS) {
+  function atSpeed(kmh, player) {
+    const c = makeCar(spec.id);
+    c.isPlayer = player;
+    c.gear = c.gears.findIndex(g => g.max > kmh);
+    c.vel.z = kmh / 3.6;
+    return c;
+  }
+  function drive(c, steps, steer, throttle = 1) {
+    const ctrl = input({ steer, throttle });
+    for (let i = 0; i < steps; i++) stepVehicle(c, ctrl, 1 / 120);
+  }
+  const tap = [true, false].map(player => {
+    const c = atSpeed(150, player);
+    drive(c, 10, 1);
+    drive(c, 62, 0);
+    return c.heading;
+  });
+  check(spec.name + ' settles after a tap', tap[0] > 0 && tap[0] < tap[1]);
+  const held = [true, false].map(player => {
+    const c = atSpeed(120, player);
+    return [[30, 1], [22, 0], [25, 1]].map(([steps, gas]) => {
+      drive(c, steps, -1, gas);
+      return [c.heading, c.yawRate, c.liftMem, c.steer];
+    });
+  });
+  const [entry, lift, power] = held[0];
+  check(spec.name + ' preserves held right turn, lift and throttle stab',
+    lift[2] > 0 && power[2] > 0 && entry[0] > lift[0] && lift[0] > power[0] &&
+    held[0].every((state, i) => state.every((x, j) => x === held[1][i][j])));
 }
 
 console.log(failures ? `\n${failures} failure(s)` : '\nAll physics checks passed');

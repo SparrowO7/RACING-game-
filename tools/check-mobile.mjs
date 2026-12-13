@@ -188,7 +188,14 @@ console.log('PASS menu: repeated countdown pause/resume, active race, lap settin
 const sizes = [];
 game.renderer = { setSize: (...args) => sizes.push(args) };
 window.visualViewport = { width: 844, height: 390 }; game._resize();
-assert.deepEqual(sizes.at(-1), [844, 390]); assert.equal(game.players[0].camera.cam.aspect, 844 / 390);
+assert.deepEqual(sizes.at(-1), [844, 390, false]);
+window.visualViewport = {width:1910,height:915};
+for (const [percent,x,y] of [[85,1624,778],[70,1337,641],[60,1146,549],[100,1910,915]]) {
+  game.resolution=percent; game._resize();
+  assert.deepEqual(sizes.at(-1), [x,y,false]);
+  assert.equal(game.players[0].camera.cam.aspect,1910/915);
+}
+window.visualViewport = {width:844,height:390}; game._resize(); assert.equal(game.players[0].camera.cam.aspect, 844 / 390);
 game.mode = 'coop'; window.visualViewport = { width: 390, height: 844 }; game._resize();
 assert.equal(game.players[0].camera.cam.aspect, 195 / 844);
 delete window.visualViewport;

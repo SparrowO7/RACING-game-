@@ -177,7 +177,16 @@ function integrateVehicle(car, input, dt) {
       steerTarget += (limited - steerTarget) * assist;
     }
   }
-  const rate = input.steer === 0 ? CAR.steerReturn : CAR.steerResponse;
+  // Only help the player unwind a turn. Holding a direction still gives
+  // full lift-off bite and the same rear slip when power comes back on.
+  const unwind = car.isPlayer && !handbrake && !car.driftState
+    ? clamp((vFwd - 9) / 23, 0, 1) * (1 - (car.hbAmt || 0)) : 0;
+  let rate = input.steer === 0 ? CAR.steerReturn : CAR.steerResponse;
+  if (input.steer === 0) rate += 3 * unwind;
+  else if (car.steer * input.steer < 0 && car.steer * steerTarget < 0) {
+    // Quicker through centre on a left/right switch, normal turn-in beyond it.
+    rate += 4 * unwind;
+  }
   car.steer = damp(car.steer, steerTarget, rate, dt);
 
   // ---- weight transfer: longitudinal accel moves load between the axles ----
@@ -249,6 +258,12 @@ function integrateVehicle(car, input, dt) {
   if (vFwd > 3 && Math.abs(slipNow) > maxAng && yawRate * slipNow < 0) {
     const over = Math.abs(slipNow) - maxAng;
     yawRate *= Math.exp(-dt * 18 * clamp(over / 0.15, 0, 1));
+  }
+  // A released key can leave a loose rear axle rotating well after a tap.
+  // Fade this correction out before drift entry, and never aim at the track.
+  if (unwind && input.steer === 0 && !brake && throttle > 0 && yawRate * slipNow < 0) {
+    const fade = clamp((CAR.driftEnterSlip - Math.abs(slipNow)) / .12, 0, 1);
+    yawRate *= Math.exp(-dt * .85 * unwind * fade);
   }
   car.yawRate = yawRate;
   car.heading += yawRate * dt;

@@ -441,7 +441,16 @@ body.touch-device.portrait #touch-ui { visibility: hidden; }
   z-index: 50; transition: opacity .5s ease; text-shadow: 0 0 24px rgba(34, 227, 255, .6);
 }
 #loading small { font-size: 13px; letter-spacing: 3px; color: rgba(255,255,255,.5); font-weight: 500; }
-#loading.hidden { opacity: 0; pointer-events: none; }
+#loading.hidden { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity .5s ease, visibility 0s .5s; }
+#loading small { max-width: min(92vw, 540px); text-align: center; overflow-wrap: anywhere; }
+#loading a {
+  visibility: hidden; animation: reveal-retry 0s 10s forwards;
+  padding: 10px 22px; border-radius: 8px; font-size: 14px; letter-spacing: 1px;
+  text-shadow: none; text-decoration: none; background: var(--neon-cyan); color: var(--ink);
+}
+#loading.failed a { animation: none; visibility: visible; }
+#loading.hidden a { display: none; }
+@keyframes reveal-retry { to { visibility: visible; } }
 
 @media (max-width: 760px) {
   .speedbox .val { font-size: 32px; min-width: 54px; }
@@ -467,7 +476,7 @@ body:has(#finish:not(.hidden)) #game-actions,
 body:has(#finish:not(.hidden)) #speed-lines,
 body:has(#finish:not(.hidden)) #touch-ui { opacity: 0; pointer-events: none; transition: opacity .4s; }
 
-/* ---- online 1v1 lobby ---- */
+/* ---- online lobby ---- */
 .online-lobby { margin-top: 10px; }
 .online-lobby input#room-code {
   width: 92px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(0,229,255,.45);
@@ -484,3 +493,79 @@ body:has(#finish:not(.hidden)) #touch-ui { opacity: 0; pointer-events: none; tra
 .online-lobby .leave { border-color: rgba(255,80,80,.6) !important; }
 .online-lobby .hidden { display: none; }
 .net-status { margin: 8px 0 0; font-size: 12px; color: rgba(255,255,255,.7); letter-spacing: .5px; min-height: 1em; user-select: text; }
+
+/* Compact pause navigation */
+#menu [hidden] {display:none!important}
+#menu .panel {background:#0a1020f7;border:1px solid #354258;box-shadow:0 20px 70px #0009;padding:0 20px 20px;scrollbar-width:thin}
+.pit-head {position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;background:#0a1020;z-index:3;padding:16px 0;border-bottom:1px solid #28334b;margin-bottom:14px}
+#menu .pit-head h1 {font:italic 950 clamp(16px,4vw,23px) Arial;letter-spacing:-.6px;margin:0;-webkit-text-fill-color:white;border-left:5px solid #22e3ff;padding-left:10px}
+#menu .pit-head button {flex:none;min-width:0;padding:9px;font-size:11px;color:#67f2ff}
+#menu button {border-radius:8px}
+#menu .pit-home>.row {display:grid;grid-template-columns:1fr 1fr;gap:7px}
+#menu .pit-home>.row button {min-width:0;padding:10px 3px;font-size:12px}
+#menu [data-act=resume] {grid-column:1/-1;background:#48edff;color:#071527;font-size:16px!important;padding:13px!important}
+#menu #pause-status {margin:10px 0 14px;color:#a6b4cb;letter-spacing:0}
+.pit-links {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#menu .pit-links button {display:flex;align-items:center;gap:12px;min-width:0;text-align:left;padding:13px;background:#141f34;border-color:#283750;letter-spacing:0;font-size:15px}
+.pit-links span {min-width:0}
+.pit-links small {display:block;font-size:10px;font-weight:600;color:#a1b5cf;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;margin-top:4px;text-transform:uppercase;letter-spacing:.6px}
+.pit-links svg {width:22px;flex:none;fill:none;stroke:#54ecff;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.pit-links button:after {content:'›';margin-left:auto;color:#96abc7;font-size:20px}
+#menu .pit-links button:hover,#menu button:focus-visible {border-color:#54ecff;background:#1b324b;color:white;outline:1px solid #54ecff}
+#menu .cameras {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+#menu .cameras button {min-width:0;padding:18px 4px;font-size:12px}
+@media(max-width:480px),(max-height:570px){
+ #menu .panel {padding:0 10px 10px}
+ #menu .pit-links button {padding:9px 7px;gap:6px;font-size:13px}
+ .pit-links svg {width:17px}
+ .pit-links small {font-size:9px}
+ .pit-head {padding:10px 0;margin-bottom:9px}
+}
+@media(min-width:640px) and (max-height:530px){
+ #menu .panel {width:min(94vw,820px)}
+ .pit-links {grid-template-columns:repeat(4,minmax(0,1fr))}
+ #menu .pit-home>.row {grid-template-columns:repeat(3,1fr)}
+ #menu [data-act=resume] {grid-column:auto}
+}
+
+/* Circuit selector */
+.atlas {display:grid;grid-template-columns:34% 1fr;gap:12px}
+#menu .atlas .maps {display:grid;gap:6px;grid-template-columns:1fr}
+#menu .atlas button {font-size:12px;letter-spacing:.2px;padding:9px;min-width:0}
+#menu .atlas .maps button {text-align:left}
+.route-chart {min-width:0;border:1px solid #2b415d;border-radius:10px;padding:10px;
+ background:linear-gradient(#87ceff0a 1px,transparent 1px),linear-gradient(90deg,#87ceff0a 1px,transparent 1px),#0b1629;background-size:18px 18px}
+.route-title {font-size:13px;font-weight:800;text-align:center;color:#f5faff}
+.route-svg svg {display:block;width:100%;height:clamp(138px,24vh,174px)}
+.route-key {display:flex;justify-content:center;gap:18px;color:#bdccde;font-size:11px;margin:2px 0 9px}
+#menu .atlas [data-use-track] {width:100%;color:#041623;background:#48edff}
+#menu .atlas [data-use-track]:disabled {background:#102935;color:#6aefff;border-color:#235460;cursor:default;transform:none}
+@media(max-width:520px){
+ .atlas {grid-template-columns:1fr;gap:8px}
+ #menu .atlas .maps {display:flex;flex-wrap:wrap}
+ #menu .atlas .maps button {font-size:11px;padding:9px 5px;text-align:center;min-height:38px}
+ .route-svg svg {height:145px}
+}
+
+#fps-meter:not([hidden]):not(:empty) {position:absolute;right:16px;top:64px;background:#060d1cdc;color:#b5f6ff;font:600 11px monospace;padding:5px 8px;border-radius:5px;pointer-events:none}
+body.menu-open #fps-meter {display:none}
+#menu .perf-row button {min-width:0;flex:1;padding:12px 5px}
+#menu .perf-info {margin-top:16px;align-items:center;justify-content:space-between;color:#a8eaff;font:12px monospace}
+#menu .perf-info button {flex:none}
+@media(max-width:650px){#fps-meter:not([hidden]):not(:empty){font-size:9px;top:61px;right:8px}}
+
+.pit-links [data-page="8"] {grid-column:1/-1}
+#menu .pit-links [data-page="8"] {border-color:#296575;background:#0e2636}
+#room-entry [data-act=host],#menu [data-act=launch] {background:#48edff;color:#041623}
+#room-entry [data-act=host] {width:100%;margin:4px 0 14px}
+#menu #room-code {min-width:0;flex:1 1 110px;width:auto;text-transform:uppercase}
+#menu #room-entry [data-act=join] {min-width:80px;flex:0 0 30%}
+.room-heading,#room-seats li {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.room-heading strong {font:900 26px monospace;letter-spacing:4px;color:#50eeff;user-select:text}
+.room-heading b,#room-settings,#room-seats small {color:#b6c8dd;font-size:12px}
+#room-settings {margin:6px 0 12px}
+#room-seats {padding:0;list-style:none;margin:0}
+#room-seats li {margin:5px 0;padding:12px;background:#152338;border-radius:7px;font-size:13px;border-left:3px solid #ff488e}
+#room-seats li.empty {color:#92a3bb;border-color:#364358;background:#111a2a}
+#menu .net-status {margin:12px 0;line-height:1.5}
+#menu button:disabled {opacity:.48;cursor:default}

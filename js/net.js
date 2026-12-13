@@ -1,13 +1,14 @@
-// Online 1v1 multiplayer.
+// Four-seat star network. Only the host assigns slots and routes packets.
 // First choice: a direct WebRTC link (PeerJS cloud signalling) — lowest latency.
 // Fallback: a relay through public MQTT brokers over WSS, for networks that
 // block direct links (mobile data / CGNAT). Same room code works for both.
 import { BROKERS, MqttClient } from './relay.js';
 
 const PEER_SRC = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
-const PREFIX = 'nsr-';
+const PREFIX = 'nsr4-';
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const TOPIC = 'nsr7k/';
+const TOPIC = 'nsr4k/'; // Separate from legacy 1v1 rooms.
+const PROTOCOL = 'grid4-v2';
 const P2P_TIMEOUT = 8000;    // then try the relay
 const RELAY_PING = 2000;
 const RELAY_LOST = 9000;     // silence this long = opponent gone
@@ -48,7 +49,9 @@ export class Net {
     this.connected = false;
     this.transport = null;   // 'p2p' | 'relay'
     this._rl = null;         // relay state
-    this._h = {};
+    this._h = Object.create(null);
+    this.links = new Map();
+    this.locked = false;
     // ?relay=1 skips the direct link (testing the relay on any network)
     this.forceRelay = typeof location !== 'undefined' && /[?&]relay=1\b/.test(location.search);
   }
@@ -56,8 +59,8 @@ export class Net {
   on(type, fn) { (this._h[type] ||= []).push(fn); return this; }
   _emit(type, data) { for (const fn of this._h[type] || []) { try { fn(data); } catch (e) { console.error(e); } } }
 
-  get active() { return !!(this.peer || this._rl); }
-  get viaRelay() { return this.connected && this.transport === 'relay'; }
+  get active() { return !!this.role; }
+  get viaRelay() { return this.transport === 'relay' || [...this.links.values()].some(l=>l.broker); }
   // The relay adds latency and jitter: send a bit less often, buffer a bit more.
   get sendInterval() { return this.viaRelay ? 0.066 : 0.05; }
   get interpDelay() { return this.viaRelay ? 240 : 100; }
@@ -70,6 +73,7 @@ export class Net {
     if (!this.forceRelay) {
       try {
         const Peer = await loadPeer();
+        if (this._rl !== rl) throw err('Cancelled','cancel');
         for (let attempt = 0; attempt < 4 && !code; attempt++) {
           const c = randomCode();
           try {
@@ -79,18 +83,25 @@ export class Net {
             if (String(e && e.type) !== 'unavailable-id') throw e;
           }
         }
-        if (code) {
+        if (code && this._rl === rl) {
           this.peer.on('connection', (conn) => {
-            if (this.connected) { conn.on('open', () => conn.close()); return; }
-            this._bind(conn);
+            if (this._rl === rl) this._acceptDirect(conn);
           });
         }
-      } catch (e) { p2pErr = e; this._destroyPeer(); }
+      } catch (e) { if (this._rl !== rl) throw e; p2pErr = e; this._destroyPeer(); }
     }
     if (this._rl !== rl) throw err('Cancelled', 'cancel');
     code = code || randomCode();
     this.code = rl.code = code;
-    const relayOk = await this._relayOpen(rl);
+    const relay = this._relayOpen(rl);
+    const relayOk = this.peer ? true : await relay;
+    if (this._rl === rl) rl.pingT = setInterval(() => {
+      for (const link of this.links.values()) {
+        if (!link.broker) continue;
+        if (performance.now()-link.last > RELAY_LOST) this._drop(link);
+        else this.sendTo(link.slot,{t:'_p'});
+      }
+    }, RELAY_PING);
     if (this._rl !== rl) throw err('Cancelled', 'cancel');
     if (!this.peer && !relayOk) {
       this.close();
@@ -118,13 +129,14 @@ export class Net {
         p2pErr = e;
         if (this._token !== token || e.code === 'cancel') throw e;   // LEAVE pressed meanwhile
         this._destroyPeer();
+        if (e.code==='full' || e.code==='version') { this.close(); throw e; }
       }
     }
     try {
       await this._relayJoin(code);
     } catch (e) {
       if (this._token === token) this.close();   // a failed join must not leave anything half-open
-      if (e.code === 'full' || e.code === 'cancel') throw e;
+      if (e.code === 'version' || e.code === 'full' || e.code === 'cancel') throw e;
       if (e.code === 'noanswer') {
         if (p2pErr && p2pErr.code === 'timeout') throw err('Found the room but could not connect, even through the relay. Check both internets and try again', 'timeout');
         throw err(`Room ${code} not found — check the code, and the host must keep the game open on the menu`, 'missing');
@@ -136,7 +148,7 @@ export class Net {
   _connect(code, ms) {
     return new Promise((res, rej) => {
       const peer = this.peer;
-      const conn = peer.connect(PREFIX + code, { reliable: true });
+      const conn = peer.connect(PREFIX + code, { reliable: true, metadata:{protocol:PROTOCOL} });
       let done = false;
       const finish = (e) => {
         if (done) return;
@@ -150,7 +162,7 @@ export class Net {
         else finish(err('Connection error: ' + (e.type || e.message || e), 'net'));
       };
       const t = setTimeout(() => finish(err('Found the room but could not connect — your networks block a direct link', 'timeout')), ms);
-      this._bind(conn, () => finish());
+      this._bind(conn, finish);
       peer.on('error', onErr);
     });
   }
@@ -185,16 +197,71 @@ export class Net {
     this.peer = null;
   }
 
+  _seat(link) {
+    const slot = [1,2,3].find(i=>!this.links.has(i));
+    if (!slot || this.locked) return false;
+    link.slot=slot;
+    this.links.set(slot,link);
+    this.connected=true;
+    return true;
+  }
+
+  _drop(link) {
+    if (this.links.get(link.slot)!==link) return;
+    this.links.delete(link.slot);
+    this.connected=this.links.size>0;
+    this._emit('depart',link.slot);
+  }
+
+  _acceptDirect(conn) {
+    const room=this._rl, link={conn};
+    conn.on('open',()=>{
+      if (conn.metadata?.protocol!==PROTOCOL) {
+        conn.send({t:'_version'}); setTimeout(()=>conn.close(),400); return;
+      }
+      if (this.role!=='host' || room!==this._rl || !this._seat(link)) {
+        try { conn.send({t:'_full'}); } catch {}
+        setTimeout(()=>conn.close(),400);
+        return;
+      }
+      this.sendTo(link.slot,{t:'_ok',slot:link.slot});
+    });
+    conn.on('data',m=>{
+      if (this.links.get(link.slot)===link) this._fromGuest(link,m);
+    });
+    const lost=()=>this._drop(link);
+    conn.on('close',lost); conn.on('error',lost);
+  }
+
+  _fromGuest(link,m) {
+    if (!m || !['hello','ready','state','lap','finish','again'].includes(m.t)) return;
+    const { _i, to, ...packet } = m;
+    this._emit(m.t,{...packet,from:link.slot});
+  }
+
+  sendTo(slot,msg) {
+    const link=this.links.get(slot);
+    if (!link) return;
+    if (link.broker) this._relayPub(this._rl,{...msg,to:link.id},link.broker);
+    else try { link.conn.send(msg); } catch { this._drop(link); }
+  }
+
+  _fromHost(m) {
+    if (['lobby','prepare','sync','go','state','lap','finish','left','contacts'].includes(m?.t)) this._emit(m.t,m);
+  }
+
   _bind(conn, onOpen) {
     this.conn = conn;
-    conn.on('open', () => {
-      if (this.conn !== conn || this.connected) { try { conn.close(); } catch (_) { /* ignore */ } return; }
-      this.connected = true;
-      this.transport = 'p2p';
-      this._emit('connect', this.role);
-      onOpen && onOpen();
+    conn.on('data',m=>{
+      if (this.conn!==conn) return;
+      if (!this.connected && m?.t==='_version') { onOpen(err('Update the game and reload','version')); return; }
+      if (!this.connected && m?.t==='_full') { onOpen(err('Room full or race underway','full')); return; }
+      if (!this.connected && m?.t==='_ok') {
+        this.connected=true; this.transport='p2p'; this.slot=m.slot;
+        this._emit('connect','guest'); onOpen(); return;
+      }
+      if (this.connected) this._fromHost(m);
     });
-    conn.on('data', (msg) => { if (msg && msg.t) this._emit(msg.t, msg); });
     const lost = () => {
       if (this.conn !== conn) return;
       this.conn = null;
@@ -261,36 +328,43 @@ export class Net {
   }
 
   _relayPub(rl, msg, c = rl.client) {
-    if (c) c.publish(this._topic(rl, rl.outbox), Object.assign({ _i: rl.id }, msg));
+    if (c) c.publish(this._topic(rl, rl.outbox), { ...msg, _i:rl.id });
   }
 
   _relayMsg(rl, c, msg) {
     if (this._rl !== rl || !msg || typeof msg.t !== 'string') return;
     const from = msg._i;
     if (!from || from === rl.id) return;
-    if (rl.role === 'host' && msg.t === '_hi') {
-      if (!rl.peerId && !this.connected) {
-        this._relayLock(rl, c, from);
-        this._relayPub(rl, { t: '_ok', to: from });
-        this._emit('connect', 'host');
-      } else if (from === rl.peerId) {
-        if (c === rl.client) this._relayPub(rl, { t: '_ok', to: from });   // our _ok got lost
-      } else {
-        this._relayPub(rl, { t: '_full', to: from }, c);
+    if (rl.role==='host') {
+      let link=[...this.links.values()].find(l=>l.id===from);
+      if (msg.t==='_hi') {
+        if (msg.protocol!==PROTOCOL) { this._relayPub(rl,{t:'_version',to:from},c); return; }
+        if (!link) {
+          link={id:from,broker:c,last:performance.now()};
+          if (!this._seat(link)) { this._relayPub(rl,{t:'_full',to:from},c); return; }
+        }
+        if (link.broker===c) this.sendTo(link.slot,{t:'_ok',slot:link.slot});
+        return;
       }
+      if (!link || link.broker!==c) return;
+      link.last=performance.now();
+      if (msg.t==='_bye') this._drop(link);
+      else this._fromGuest(link,msg);
       return;
     }
+    if (msg.to && msg.to!==rl.id) return;
     if (rl.role === 'guest' && !rl.peerId) {
       if (msg.to !== rl.id) return;
-      if (msg.t === '_ok') { this._relayLock(rl, c, from); if (rl.joined) rl.joined(); }
-      else if (msg.t === '_full' && rl.fail) rl.fail(err('Room is full — someone else already joined', 'full'));
+      if (msg.t === '_ok') { this.slot=msg.slot; this._relayLock(rl, c, from); if (rl.joined) rl.joined(); }
+      else if (msg.t==='_version' && rl.fail) rl.fail(err('Update the game and reload','version'));
+      else if (msg.t === '_full' && rl.fail) rl.fail(err('Room full or race underway', 'full'));
       return;
     }
     if (from !== rl.peerId || c !== rl.client) return;
     rl.last = performance.now();
     if (msg.t === '_bye') { this._relayLost(rl); return; }
     if (msg.t[0] === '_') return;   // ping, repeated _ok, ...
-    this._emit(msg.t, msg);
+    this._fromHost(msg);
   }
 
   _relayLost(rl) {
@@ -307,6 +381,7 @@ export class Net {
 
   _relayDrop(rl, c) {
     if (this._rl !== rl) return;
+    for (const link of this.links.values()) if (link.broker===c) this._drop(link);
     rl.clients = rl.clients.filter((o) => o !== c);
     if (c === rl.client) this._relayLost(rl);
     // the host keeps listening: reconnect if every broker dropped us
@@ -327,7 +402,7 @@ export class Net {
         rl.joined = rl.fail = rl.onBroker = rl.cancel = null;
         if (e) rej(e); else res();
       };
-      const hi = (c) => this._relayPub(rl, { t: '_hi' }, c);
+      const hi = (c) => this._relayPub(rl, { t: '_hi', protocol:PROTOCOL }, c);
       rl.onBroker = hi;
       rl.joined = () => { this._emit('connect', 'guest'); end(); };
       rl.fail = end;
@@ -341,13 +416,24 @@ export class Net {
   }
 
   // ---------- common ----------
-  send(msg) {
+  send(msg, except = -1) {
+    if (this.role==='host') {
+      for (const slot of this.links.keys()) if (slot!==except) this.sendTo(slot,msg);
+      return;
+    }
     if (!this.connected) return;
     if (this.transport === 'relay') { if (this._rl) this._relayPub(this._rl, msg); return; }
     if (this.conn) { try { this.conn.send(msg); } catch (_) { /* ignore */ } }
   }
 
   close() {
+    const old=[...this.links.values()];
+    this.links.clear();
+    for (const link of old) {
+      if (link.broker) this._relayPub(this._rl,{t:'_bye',to:link.id},link.broker);
+      else link.conn.close();
+    }
+    this.locked=false; this.slot=0;
     const rl = this._rl;
     this._rl = null;
     this._token = null;
@@ -360,8 +446,9 @@ export class Net {
       rl.clients = [];
       rl.client = null;
     }
-    if (this.conn) { try { this.conn.close(); } catch (_) { /* ignore */ } }
+    const conn = this.conn;
     this.conn = null;
+    if (conn) { try { conn.close(); } catch (_) { /* ignore */ } }
     this._destroyPeer();
     this.connected = false;
     this.transport = null;

@@ -7,22 +7,24 @@
 // Most-Wanted radar, the ESC menu, procedural audio and the particle/skid effects.
 
 import * as THREE from 'three';
+import { hostContacts, receiveContacts, acceptState, motion } from './net-contacts.js';
 import { World } from './world.js';
 import { Track } from './track.js';
 import { Car } from './car.js';
 import { setHeroBody } from './hero-body.js';
+import { prepareRival, updateRival } from './car-lod.js';
 import { ChaseCamera, CAMERA_MODES } from './camera.js';
 import { FullscreenControl } from './fullscreen.js';
 import { Input, HumanController, SCHEMES } from './input.js';
 import { AIController, AI_DIFFICULTY } from './ai.js';
 import { stepVehicle, resolveCarCollisions } from './physics.js';
 import { CARS, carById } from './cars.js';
-import { Race, formatTime, loadBest, saveBest } from './race.js';
+import { Race, DriftChain, formatTime, loadBest, saveBest } from './race.js';
 import { MAPS } from './maps.js';
 import { UI } from './ui.js';
 import { TIMES, timeById, detectSystemTime, watchSystemTime } from './timeofday.js';
 import { haptic, setHaptics, hapticsSupported } from './haptics.js';
-import { qualityById, detectQuality, QUALITY_LIST } from './quality.js';
+import { qualityById, detectQuality, QUALITY_LIST, RESOLUTION_STEPS, renderSize } from './quality.js';
 import { createBloom } from './post.js';
 import { TouchControls, isTouchDevice } from './touch.js';
 import { GameAudio } from './audio.js';
@@ -57,11 +59,22 @@ export class Game {
     }
     if (!this.renderer) throw lastErr;
     // MSAA lives in the post composer (samples:4); canvas MSAA on top only doubled the cost.
-    this._dynScale = 1; this._ftAvg = 1 / 60; this._ftT = 0;
+    this.renderMode = 'fast';
+    this.showFps = true;
+    this.resolution = 100;
+    try {
+      let saved = Number(localStorage.getItem('nsr-resolution'));
+      if (saved === 50) saved = 60;
+      if (RESOLUTION_STEPS.includes(saved)) this.resolution = saved;
+      const mode = localStorage.getItem('nsr-render-mode');
+      if (['auto','fast','full'].includes(mode)) this.renderMode = mode;
+      this.showFps = localStorage.getItem('nsr-fps') !== 'off';
+    } catch {}
+    this.fastPath = this.renderMode === 'fast';
+    this._resetSample();
     this.qualityId = detectQuality();
     const q = qualityById(this.qualityId);
-    this.renderer.setPixelRatio(this._pixelRatio(q));
-    this.renderer.shadowMap.enabled = q.shadows;
+    this.renderer.shadowMap.enabled = q.shadows && !this.fastPath;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.25;
@@ -86,7 +99,7 @@ export class Game {
     this.players = [];
     this.ais = [];
     this.mode = 'single';
-    this.remote = null; this.netStatus = ''; this.net = new Net(); this._bindNet();
+    this.remotes = []; this.roster = []; this.round = 0; this.netStatus = ''; this.net = new Net(); this._bindNet();
     this.mapIndex = 0;
     this.lapsOverride = null;
     this.totalLaps = MAPS[0].laps;
@@ -172,7 +185,9 @@ export class Game {
     this.clock = new THREE.Clock();
     this._loop = this._loop.bind(this);
 
-    this.loadMap(0);
+    const circuit = new URLSearchParams(window.location.search).get('circuit');
+    const startMap = MAPS.findIndex(m => m.name.toLowerCase().replaceAll(' ', '-') === circuit);
+    this.loadMap(Math.max(0, startMap));
     this._syncBloom();
   }
 
@@ -180,15 +195,16 @@ export class Game {
   // Created lazily and torn down when quality drops, so low quality pays nothing.
   _syncBloom() {
     const q = qualityById(this.qualityId);
-    const want = !!q.bloom, cinematic = !!q.ultra;
+    const want = !!q.bloom && !this.fastPath, cinematic = !!q.ultra;
     if (!want) { this.bloom?.dispose(); this.bloom = null; this._bloomToken = (this._bloomToken || 0) + 1; this._bloomLoading = false; return; }
-    if (this.bloom && this.bloom.cinematic === cinematic) return;
-    if (this._bloomLoading && this._bloomCinematic === cinematic) return;
+    const full = cinematic && this.renderMode === 'full';
+    if (this.bloom && this.bloom.cinematic === cinematic && !!this.bloom.full === full) return;
+    if (this._bloomLoading && this._bloomCinematic === cinematic && this._bloomFull === full) return;
     // wrong flavour (Ultra toggled): drop it and build the right one
     this.bloom?.dispose(); this.bloom = null;
     const token = this._bloomToken = (this._bloomToken || 0) + 1;
-    this._bloomLoading = true; this._bloomCinematic = cinematic;
-    createBloom(this.renderer, this.scene, { cinematic }).then((b) => {
+    this._bloomLoading = true; this._bloomCinematic = cinematic; this._bloomFull = full;
+    createBloom(this.renderer, this.scene, { cinematic, full }).then((b) => {
       if (token !== this._bloomToken) { b.dispose(); return; }
       this._bloomLoading = false;
       this.bloom = b;
@@ -202,8 +218,9 @@ export class Game {
   _mk(specId, style, idxOffset, lateral, isPlayer) {
     const car = new Car({ spec: carById(specId), style });
     car.isPlayer = isPlayer;
-    // Hero GLB: full 41k-tri body on player cars, 9k-tri LOD on AI cars (for FPS).
-    setHeroBody(car, isPlayer && !!qualityById(this.qualityId).heroBody);
+    // Local drivers keep their Blender models at every distance and quality.
+    if (isPlayer) setHeroBody(car, true);
+    else prepareRival(car, qualityById(this.qualityId));
     car._skidLast = null; car._smokeT = 0; car._wasBraking = false;
     car._hitCd = 0; car._prevStage = undefined; car._handbrake = false;
     car._wasNos = false; car.sb = 100; car.driftScore = 0;
@@ -218,7 +235,8 @@ export class Game {
       this.scene.remove(p.car.group, p.camera.cam); p.car.dispose(); p.camera.dispose();
     }
     for (const a of this.ais) { this.scene.remove(a.car.group); a.car.dispose(); }
-    if (this.remote) { this.scene.remove(this.remote.car.group); this.remote.car.dispose(); this.remote = null; }
+    for (const r of this.remotes || []) { this.scene.remove(r.car.group); r.car.dispose(); }
+    this.remotes = [];
     this.players = [];
     this.ais = [];
   }
@@ -230,12 +248,14 @@ export class Game {
     const p1Control = this.touch || new HumanController(this.input, SCHEMES.wasd, this.gearSettings);
 
     if (this.mode === 'online') {
-      // Online 1v1: host on the left of the grid, guest on the right.
-      const host = this.net.role !== 'guest';
-      const c1 = this._mk(this.p1Car, this.p1Style, 0, host ? -5 : 5, true);
-      this.players.push({ car: c1, control: p1Control, camera: new ChaseCamera(1, this.cameraMode) });
-      const rc = this._mk(this.remoteCar || CARS[1].id, this.remoteStyle || {}, 0, host ? 5 : -5, false);
-      this.remote = { car: rc, buf: [] };
+      // Use the same grid order on every device, including after a seat was vacated.
+      this.roster.forEach(({slot,car,style},i)=>{
+        const mine=slot===this.net.slot;
+        const vehicle=this._mk(car,style,-2*Math.floor(i/2),i%2 ? 5 : -5,mine);
+        vehicle.seat=slot;
+        if (mine) this.players.push({car:vehicle,control:p1Control,camera:new ChaseCamera(1,this.cameraMode)});
+        else this.remotes.push({slot,car:vehicle,buf:[]});
+      });
       this.dom.hud.classList.remove('coop');
     } else if (this.mode === 'coop') {
       const c1 = this._mk(this.p1Car, this.p1Style, 0, -5, true);
@@ -278,21 +298,22 @@ export class Game {
       p.camera.cam.layers.enable(index + 1); // each split-screen camera sees only its cabin
     }
     for (const a of this.ais) a.car.nightLevel = night;
-    if (this.remote) this.remote.car.nightLevel = night;
+    for (const r of this.remotes || []) r.car.nightLevel = night;
   }
 
   _allCars() {
     return [
       ...this.players.map((p) => ({ car: p.car, color: '#ffffff', isPlayer: true })),
       ...this.ais.map((a, i) => ({ car: a.car, color: '#' + AI_COLORS[i].toString(16).padStart(6, '0'), isPlayer: false })),
-      ...(this.remote ? [{ car: this.remote.car, color: '#ff3df0', isPlayer: false }] : []),
+      ...(this.remotes || []).map((r,i)=>({car:r.car,color:['#ff3df0','#ffb532','#55ff95'][i],isPlayer:false})),
     ];
   }
 
   _setupRace() {
     const cars = [...this.players.map((p) => p.car), ...this.ais.map((a) => a.car)];
-    if (this.remote) cars.push(this.remote.car);
+    for (const r of this.remotes || []) cars.push(r.car);
     this.race.setup(this.track, this.totalLaps, cars);
+    for (const p of this.players) p.chain = this.track.drift ? new DriftChain() : null;
     this.bestLap = loadBest(MAPS[this.mapIndex].name);
     this._newRecord = false;
     this._flashLap('');
@@ -309,7 +330,7 @@ export class Game {
     if (this.track) { this.scene.remove(this.track.group); this.track.dispose(); }
     this.track = new Track({
       rx: m.rx, rz: m.rz, width: m.width, shape: m.shape, name: m.name, accent: m.accent, elev: m.elev,
-      lampStep: qualityById(this.qualityId).lampStep, shortcuts: m.shortcuts,
+      lampStep: qualityById(this.qualityId).lampStep, shortcuts: m.shortcuts, drift: m.drift,
     });
     this.scene.add(this.track.group);
     this.world.buildCity(this.track, m);
@@ -335,7 +356,7 @@ export class Game {
     this.bloom?.setNight(preset.nightLevel);
     for (const p of this.players) p.car.nightLevel = preset.nightLevel;
     for (const a of this.ais) a.car.nightLevel = preset.nightLevel;
-    if (this.remote) this.remote.car.nightLevel = preset.nightLevel;
+    for (const r of this.remotes || []) r.car.nightLevel = preset.nightLevel;
     document.body.dataset.tod = preset.id;
   }
 
@@ -357,10 +378,11 @@ export class Game {
   setQuality(id) {
     if (!QUALITY_LIST.some((q) => q.id === id)) return;
     this.qualityId = id;
+    this.fastPath = this.renderMode === 'fast';
+    this._resetSample();
     const q = qualityById(id);
 
-    this.renderer.setPixelRatio(this._pixelRatio(q));
-    this.renderer.shadowMap.enabled = q.shadows;
+    this.renderer.shadowMap.enabled = q.shadows && !this.fastPath;
     this.world.setQuality(id);
 
     this.particles.dispose();
@@ -371,7 +393,6 @@ export class Game {
     this.loadMap(this.mapIndex);   // rebuilds scenery and the track's lamp density
     this._syncBloom();
     this._resize();
-    for (const c of [...(this.players || []), ...(this.ais || [])]) if (c?.car) setHeroBody(c.car, c.car.isPlayer && !!q.heroBody);
   }
 
   setTimeOfDay(id) {
@@ -456,7 +477,7 @@ export class Game {
     this.input.clear(); this.touch?.release();
     for (const p of this.players) p.car.reset();
     for (const a of this.ais) { a.car.reset(); a.control.reset?.(); }
-    if (this.remote) { this.remote.car.reset(); this.remote.buf.length = 0; }
+    for (const r of this.remotes || []) { r.car.reset(); r.buf.length=0; }
     this._setupRace();
     this.ui.hideFinish();
     // Preserve pause: changing lap count from settings must not start a hidden race.
@@ -494,6 +515,7 @@ export class Game {
 
   // Online races never pause: the opponent keeps driving while our menu is open.
   isSuspended() {
+    if (this.preparing) return true;
     if (this.mode === 'online') return this.portraitBlocked;
     return this.paused || this.portraitBlocked || document.hidden;
   }
@@ -502,11 +524,16 @@ export class Game {
   _resize() {
     const w = Math.max(1, Math.round(window.visualViewport?.width ?? innerWidth));
     const h = Math.max(1, Math.round(window.visualViewport?.height ?? innerHeight));
-    this._viewWidth = w; this._viewHeight = h;
+    // Use physical pixels for renderer, split viewports and post targets.
+    // CSS keeps the canvas and HUD at the full viewport size.
+    const ratio = Math.min(window.devicePixelRatio || 1, qualityById(this.qualityId).pixelRatio);
+    const [rw, rh] = renderSize(w, h, ratio, this.resolution ?? 100);
+    this._viewWidth = rw; this._viewHeight = rh;
     document.documentElement.style.setProperty('--game-width', `${w}px`);
     document.documentElement.style.setProperty('--game-height', `${h}px`);
-    this.renderer.setSize(w, h);
-    this.bloom?.setSize(w, h);
+    this.renderer.setSize(rw, rh, false);
+    this.bloom?.setSize(rw, rh);
+    this.ui?.showResolution(rw, rh);
     const aspect = this.mode === 'coop' ? (w / 2) / h : w / h;
     for (const p of this.players) p.camera.resize(aspect);
   }
@@ -514,30 +541,62 @@ export class Game {
   start() { this.renderer.setAnimationLoop(this._loop); }
   stop() { this.renderer.setAnimationLoop(null); }
 
-  _pixelRatio(q) { return Math.max(0.6, Math.min(devicePixelRatio, q.pixelRatio) * this._dynScale); }
+  setResolution(percent) {
+    if (!RESOLUTION_STEPS.includes(percent) || this.resolution === percent) return;
+    this.resolution = percent;
+    try { localStorage.setItem('nsr-resolution', String(percent)); } catch {}
+    this._resetSample();
+    this._resize();
+    this.ui.refresh();
+  }
 
-  // Dynamic resolution: if frames are slow for ~1s, render fewer pixels; recover slowly.
-  _autoScale(raw) {
-    this._ftAvg += (raw - this._ftAvg) * 0.05;
-    this._ftT += raw;
-    const slow = this._ftAvg > 1 / 45, fast = this._ftAvg < 1 / 58;
-    if ((slow && this._ftT > 1) || (fast && this._ftT > 4 && this._dynScale < 1)) {
-      this._dynScale = Math.min(1, Math.max(0.5, this._dynScale + (slow ? -0.12 : 0.06)));
-      this._ftT = 0;
-      this.renderer.setPixelRatio(this._pixelRatio(qualityById(this.qualityId)));
-      this._resize();
-    } else if (!slow && !fast) this._ftT = 0;
+  _resetSample() {
+    this._frames = this._elapsed = this._slowWindows = 0;
+    this._warmup = 1;
+  }
+
+  setRenderMode(mode, automatic = false) {
+    if (!automatic) {
+      this.renderMode = mode;
+      try { localStorage.setItem('nsr-render-mode',mode); } catch {}
+    }
+    this.fastPath = mode === 'fast';
+    this.renderer.shadowMap.enabled = !this.fastPath && qualityById(this.qualityId).shadows;
+    this._syncBloom();
+    this._resetSample();
+    this.ui?.refresh();
+  }
+
+  _sampleFrames(dt) {
+    if (this.isSuspended() || dt<=0 || dt>1) {
+      this._frames = this._elapsed = 0;
+      return;
+    }
+    if (this._warmup>0) { this._warmup-=dt; return; }
+    this._frames++;
+    this._elapsed+=dt;
+    if (this._elapsed<1) return;
+    const fps = this._frames / this._elapsed;
+    this._frames=this._elapsed=0;
+    const canvas=this.renderer.domElement;
+    const effects=!this.fastPath && (this.renderer.shadowMap.enabled || this.bloom);
+    const label=Math.round(fps)+' FPS  ·  '+canvas.width+'×'+canvas.height+'  ·  '+(effects?'FX':'FAST');
+    this.ui.meter.textContent=label;
+    this.ui.lastRate.textContent=label;
+    // Latch for this session to avoid repeated shader rebuilds near the threshold.
+    this._slowWindows = fps<45 ? this._slowWindows+1 : 0;
+    if (this.renderMode==='auto' && effects && this._slowWindows>=2) this.setRenderMode('fast',true);
   }
 
   _loop() {
     const frameDt = this.clock.getDelta();
-    if (!this.isSuspended() && !document.hidden) this._autoScale(Math.min(frameDt, 0.1));
+    this._sampleFrames(frameDt);
     let raw = Math.min(frameDt, 1 / 20);
     this.input.beginFrame();
 
     if (this.input.justPressed('Escape')) this.ui.toggle();
-    if (this.mode !== 'online' && this.input.justPressed('Digit1')) this.setGameMode('single');
-    if (this.mode !== 'online' && this.input.justPressed('Digit2')) this.setGameMode('coop');
+    if (!this.net?.active && this.mode !== 'online' && this.input.justPressed('Digit1')) this.setGameMode('single');
+    if (!this.net?.active && this.mode !== 'online' && this.input.justPressed('Digit2')) this.setGameMode('coop');
     if (this.input.justPressed('KeyV')) this.setCameraMode(ChaseCamera.nextMode(this.cameraMode));
     if (this.input.justPressed('KeyG')) this.setGearbox(this.gearSettings.autoShift ? 'manual' : 'auto');
 
@@ -571,7 +630,11 @@ export class Game {
     this._timeScale = damp(this._timeScale, wantSlow ? SLOWMO_SCALE : 1, 9, raw);
     const dt = raw * this._timeScale;
 
-    this.race.update(dt);
+    if (this.mode==='online' && this.race.phase==='countdown' && this.greenAt) {
+      // Align the green light on the monotonic clock even across loading hitches.
+      this.race.countdown=Math.min(3,(this.greenAt-performance.now())/1000);
+      if (this.race.countdown<=0) this.race.phase='racing';
+    } else this.race.update(dt);
     this._raceAudioCues();
     const racing = this.race.phase === 'racing';
 
@@ -587,7 +650,7 @@ export class Game {
         if ((!manual || car.nosActive) && car.canShiftUp()) { car.shiftUp(); this.audio.shift(); haptic('shift'); }
         else if (car.canShiftDown()) { car.shiftDown(); this.audio.shift(); haptic('shift'); }
         if (c.shiftUpPressed && car.shiftUp()) { this.audio.shift(); haptic('shift'); }
-        if (c.resetPressed) car.reset();
+        if (c.resetPressed) { car.reset(); p.chain?.end(); }
         car._handbrake = c.handbrake;
         car._braking = c.brake > 0;
 
@@ -617,7 +680,11 @@ export class Game {
 
       // visuals and effects run once per frame on the full delta
       for (const a of this.ais) { a.car.syncVisuals(dt); this._carEffects(a.car, dt); }
-      for (const p of this.players) { p.car.syncVisuals(dt); this._carEffects(p.car, dt); }
+      for (const p of this.players) {
+        p.chain?.update(p.car, dt);
+        p.car.syncVisuals(dt);
+        this._carEffects(p.car, dt);
+      }
     }
 
     // engine tone from player 1
@@ -627,7 +694,14 @@ export class Game {
       this.audio.engine(0, 0, 0, false);
     }
 
-    if (this.mode === 'online') { this._netTick(raw); this._updateRemote(raw); }
+    if (this.mode === 'online') {
+      // The host still officiates guest vs guest after crossing the line.
+      if (this.race.phase === 'finished' && this.net.role === 'host') {
+        for (let left = dt; left > 0; left -= PHYSICS_STEP) hostContacts(this, Math.min(left, PHYSICS_STEP));
+      }
+      this._netTick(raw);
+      for (const r of this.remotes) this._updateRemote(raw,r);
+    }
     this.world.update(dt);
     this.particles.update(dt);
     this._updateHud();
@@ -747,13 +821,14 @@ export class Game {
       stepVehicle(p.car, p.control, h);
     }
 
-    this._resolveContacts();
+    this._resolveContacts(h);
 
     for (const a of this.ais) this.track.constrain(a.car);
     for (const p of this.players) {
       const car = p.car;
       const wallHit = this.track.constrain(car);
       if (wallHit > 7) {
+        p.chain?.end();
         p.camera.addShake(Math.min(0.6, wallHit / 40));
         this._sparks(car);
         if (car._hitCd <= 0) {
@@ -767,10 +842,16 @@ export class Game {
 
   // Car-to-car contacts, plus the feedback that sells them: sparks at the contact point,
   // a camera kick and a thud for whichever player was involved.
-  _resolveContacts() {
+  _resolveContacts(h) {
+    if (this.mode === 'online') {
+      if (this.net.role === 'host') hostContacts(this, h);
+      return;
+    }
     const all = [...this.players.map((p) => p.car), ...this.ais.map((a) => a.car)];
-    if (this.remote) all.push(this.remote.car);
-    const contacts = resolveCarCollisions(all);
+    this._contactEffects(resolveCarCollisions(all));
+  }
+
+  _contactEffects(contacts) {
     if (!contacts.length) return;
 
     for (const hit of contacts) {
@@ -815,9 +896,12 @@ export class Game {
         this.dom.cars.textContent = this.race.entries.length;
       }
       // drift readout
-      const show = p1.car.drifting && p1.car.driftScore > 40;
+      const chain = p1.chain;
+      const show = chain ? chain.score > 10 : p1.car.drifting && p1.car.driftScore > 40;
       this.dom.drift.classList.toggle('show', show);
-      if (show) this.dom.driftText.textContent = 'DRIFT  ' + Math.round(p1.car.driftScore);
+      if (show) this.dom.driftText.textContent = chain
+        ? 'DRIFT  ' + Math.round(chain.score) + '  ×' + chain.multiplier
+        : 'DRIFT  ' + Math.round(p1.car.driftScore);
       // radar
       if (this.mode !== 'coop') {
         const accent = '#' + MAPS[this.mapIndex].accent.toString(16).padStart(6, '0');
@@ -860,7 +944,7 @@ export class Game {
       this._newRecord = true;
       saveBest(MAPS[this.mapIndex].name, e.lastLap);
     }
-    if (this.mode === 'online') this.net.send({ t: 'lap', lap: e.lap });
+    if (this.mode === 'online') this._sendRace({ t:'lap', lap:e.lap });
     const who = this.mode === 'coop' ? (e.car === this.players[0].car ? 'P1 · ' : 'P2 · ') : '';
     this._flashLap(who + (record ? 'NEW BEST ' : 'LAP ') + formatTime(e.lastLap), record);
   }
@@ -882,9 +966,14 @@ export class Game {
     let html;
     if (this.mode === 'online') {
       const me = this.race.entryOf(this.players[0].car);
-      const pos = this.race.positionOf(this.players[0].car);
-      this.net.send({ t: 'finish', time: me?.time ?? w?.time });
-      html = `<div class="kicker">ONLINE 1v1</div><h2 class="place p${pos}">${pos === 1 ? 'YOU WIN' : 'OPPONENT WINS'}</h2>`;
+      if (!this.finishSent) {
+        this.finishSent=true;
+        if (this.net.role==='host') this._recordFinish(0,me.time);
+        else this._sendRace({t:'finish',time:me.time});
+      }
+      const place=this.finishSeats.indexOf(this.net.slot)+1;
+      html = '<div class="kicker">ONLINE · '+this.roster.length+' DRIVERS</div><h2>'+
+        (place ? ['','1ST','2ND','3RD','4TH'][place] : 'FINISHED')+'</h2>';
       html += `<p>Time <b>${formatTime(me?.time ?? w?.time)}</b>`;
     } else if (this.mode === 'coop') {
       const which = w.car === this.players[0].car ? 'PLAYER 1' : 'PLAYER 2';
@@ -898,146 +987,230 @@ export class Game {
     }
     html += ` · Best lap <b>${formatTime(w?.bestLap)}</b>${this._newRecord ? ' · <span class="rec">NEW RECORD</span>' : ''}`
       + ` · Track record <b>${formatTime(this.bestLap)}</b></p>`;
+    if (this.track.drift) {
+      const scores = this.players.map((p,i) => (this.mode === 'coop' ? 'P'+(i+1)+' ' : '') + p.chain.best);
+      html += '<p>Best drift chain <b>' + scores.join(' · ') + '</b></p>';
+    }
     this.ui.showFinish(html);
   }
 
-  // ---------- online 1v1 (PeerJS) ----------
-  async hostOnline() {
+  // Lobby stays outside the online simulation until the host locks the grid.
+  _driver(slot) { return {slot,car:this.p1Car,style:{...this.p1Style}}; }
+
+  async hostOnline() { return this._enterRoom(); }
+  async joinOnline(code) { return this._enterRoom(String(code||'').trim().toUpperCase()); }
+
+  async _enterRoom(code) {
+    if (this.net.active || this.connecting) return;
+    if (code!==undefined && !/^[A-Z0-9]{5}$/.test(code)) {
+      this.netStatus='Enter a five-character room code.'; this.ui.refresh(); return;
+    }
+    const attempt=this.connecting={};
+    this.netStatus=code?'Joining room…':'Creating room…'; this.ui.refresh();
     try {
-      this.netStatus = 'Creating room…'; this.ui?.refresh();
-      const code = await this.net.host();
-      this.netStatus = `Room code: ${code} — waiting for opponent…`;
-    } catch (err) { this.netStatus = 'Could not create room: ' + (err?.message || err); }
-    this.ui?.refresh();
+      if (code) await this.net.join(code);
+      else {
+        await this.net.host();
+        if (this.connecting!==attempt) return;
+        this.roster=[this._driver(0)];
+        this._publishRoom();
+      }
+    } catch(e) {
+      if (this.connecting!==attempt) return;
+      this.net.close(); this.netStatus=e.message || 'Could not connect.';
+    } finally {
+      if (this.connecting===attempt) { this.connecting=null; this.ui.refresh(); }
+    }
   }
 
-  async joinOnline(code) {
-    code = String(code || '').trim().toUpperCase();
-    if (!code) { this.netStatus = 'Enter a room code'; this.ui?.refresh(); return; }
-    try {
-      this.netStatus = `Joining ${code}…`; this.ui?.refresh();
-      await this.net.join(code);
-    } catch (err) { this.netStatus = 'Could not join: ' + (err?.message || err); }
-    this.ui?.refresh();
+  leaveOnline(reason='') {
+    clearTimeout(this.prepareTimer);
+    this.connecting=null; this.preparing=false; this.room=null; this.roster=[];
+    this.net.close(); this.netStatus=reason; this.greenAt=null;
+    if (this.mode==='online') { this.setGameMode('single'); this.ui.hideFinish(); }
+    this.ui.refresh();
   }
 
-  leaveOnline() {
-    this._leaving = true;
-    this.net.close();
-    this._leaving = false;
-    this.netStatus = '';
-    if (this.mode === 'online') this.setGameMode('single');
-    this.ui?.refresh();
+  _publishRoom() {
+    if (this.net.role!=='host') return;
+    this.room={t:'lobby',roster:this.roster,mapIndex:this.mapIndex,laps:this.totalLaps,timeId:this.timeId};
+    this.net.send(this.room);
+    this.netStatus=this.roster.length===1?'Share the room code with friends.':'Start when everyone has joined.';
+    this.ui.refresh();
   }
 
-  _sendConfig() {
-    this.net.send({ t: 'config', mapIndex: this.mapIndex, laps: this.totalLaps, timeId: this.timeId, car: this.p1Car, style: this.p1Style });
-  }
-
-  // Host owns map / laps / time; either side may change its own car.
   _netConfigChanged() {
-    if (this.mode !== 'online' || !this.net.connected || this._applyingNet) return;
-    if (this.net.role === 'host') { this._sendConfig(); this.net.send({ t: 'start' }); this._netRestart(); }
-    else this.net.send({ t: 'hello', car: this.p1Car, style: this.p1Style });
+    if (!this.room || this.mode==='online' || this.preparing) return;
+    if (this.net.role==='host') { this.roster[0]=this._driver(0); this._publishRoom(); }
+    else this.net.send({t:'hello',...this._driver(this.net.slot)});
   }
 
-  _netRestart() {
-    this._applyingNet = true;
-    try { this.restart(); } finally { this._applyingNet = false; }
-    this.ui?.close?.();
+  startOnline() {
+    if (this.net.role!=='host' || !this.room || this.preparing || this.roster.length<2 ||
+        this.roster.length!==this.net.links.size+1) return;
+    this.net.locked=true;
+    this.readySeats=new Set([0]); this.clockOffsets=new Map();
+    this.roster[0]=this._driver(0);
+    const cfg={...this.room,t:'prepare',round:++this.round};
+    this._prepare(cfg);
+    this.prepareTimer=setTimeout(()=>{ if (this.preparing) this.returnLobby(); },20000);
+    this.net.send(cfg);
+  }
+
+  _prepare(cfg) {
+    this.preparing=true; this.round=cfg.round; this.greenAt=null;
+    this.hitId=0; this.lastEffect=0; this.stateId=0; this._netAcc=0;
+    this.roster=cfg.roster; this.finishSent=false; this.finishSeats=[];
+    this.mode='online'; this.lapsOverride=cfg.laps;
+    this.timeAuto=false; this.timeId=cfg.timeId;
+    this.netStatus='Loading grid · waiting for drivers…';
+    this.loadMap(cfg.mapIndex);
+    this.ui.hideFinish(); this.ui.refresh();
+  }
+
+  _go() {
+    clearTimeout(this.prepareTimer);
+    this.preparing=false; this.netStatus='Race in progress';
+    this.race.countdown=3;
+    this.ui.close();
+  }
+
+  returnLobby() {
+    if (this.net.role!=='host') return;
+    clearTimeout(this.prepareTimer); this.preparing=false; this.net.locked=false;
+    this._waitingScreen();
+    this._publishRoom();
+  }
+
+  _waitingScreen() {
+    this.preparing=false;
+    if (this.mode==='online') {
+      this.mode='single'; this._spawnCars(); this._setupRace(); this._resize();
+    }
+    this.ui.open(); this.ui.showPage(8);
+  }
+
+  _sendRace(m) { this.net.send({...m,round:this.round,from:this.net.slot}); }
+
+  _recordFinish(slot,time) {
+    if (this.finishSeats.includes(slot)) return;
+    this.finishSeats.push(slot);
+    this.net.send({t:'finish',from:slot,round:this.round,time,order:this.finishSeats.length});
+  }
+
+  _depart(slot) {
+    this.roster=this.roster.filter(d=>d.slot!==slot);
+    if (this.mode!=='online') { this._publishRoom(); return; }
+    if (this.net.role==='host') {
+      if (this.preparing) { this.returnLobby(); return; }
+      this.net.send({t:'left',slot,round:this.round});
+    }
+    const r=this.remotes.find(r=>r.slot===slot);
+    if (!r) return;
+    this.remotes=this.remotes.filter(x=>x!==r);
+    this.scene.remove(r.car.group); r.car.dispose();
+    this.race.entries=this.race.entries.filter(e=>e.car!==r.car);
+    this._flashLap('P'+(slot+1)+' LEFT'); this.ui.refresh();
   }
 
   _bindNet() {
-    const n = this.net;
-    n.on('connect', (role) => {
-      this.netStatus = role === 'host' ? 'Opponent connected — starting…' : 'Connected — waiting for host…';
-      if (role === 'guest') n.send({ t: 'hello', car: this.p1Car, style: this.p1Style });
-      this.ui?.refresh();
+    const n=this.net;
+    n.on('connect',()=>{
+      this.netStatus='Connected · waiting for host';
+      n.send({t:'hello',...this._driver(n.slot)});
     });
-    n.on('hello', (m) => {
-      if (n.role !== 'host') return;
-      this.remoteCar = m.car; this.remoteStyle = m.style || {};
-      this._applyingNet = true;
-      try {
-        if (this.mode !== 'online') this.setGameMode('online');
-        else { this._spawnCars(); this._setupRace(); this._resize(); }
-      } finally { this._applyingNet = false; }
-      this._sendConfig();
-      n.send({ t: 'start' });
-      this._netRestart();
-      this.netStatus = 'Online 1v1 — you are HOST' + (this.net.viaRelay ? ' · via relay' : '');
-      this.ui?.refresh();
+    n.on('hello',m=>{
+      if (n.role!=='host' || n.locked || !n.links.has(m.from)) return;
+      const driver={slot:m.from,car:carById(m.car).id,style:m.style || {}};
+      this.roster=[this._driver(0),...this.roster.filter(d=>d.slot && d.slot!==m.from),driver]
+        .sort((a,b)=>a.slot-b.slot);
+      this._publishRoom();
     });
-    n.on('config', (m) => {
-      if (n.role !== 'guest') return;
-      this._applyingNet = true;
-      try {
-        this.remoteCar = m.car; this.remoteStyle = m.style || {};
-        this.lapsOverride = m.laps; this.totalLaps = m.laps;
-        if (m.timeId && m.timeId !== this.timeId) { this.timeAuto = false; this.timeId = m.timeId; }
-        this.mode = 'online';
-        this.loadMap(m.mapIndex);
-      } finally { this._applyingNet = false; }
-      this.netStatus = 'Online 1v1 — you are GUEST' + (this.net.viaRelay ? ' · via relay' : '');
-      this.ui?.refresh();
+    const valid=m=>Array.isArray(m.roster) && m.roster.length<=4 &&
+      m.roster.some(d=>d?.slot===n.slot) && m.roster.every(d=>d && CARS.some(c=>c.id===d.car)) &&
+      Number.isInteger(m.mapIndex) && MAPS[m.mapIndex] && TIMES.some(t=>t.id===m.timeId) &&
+      Number.isInteger(m.laps) && m.laps>0 && m.laps<=8;
+    n.on('lobby',m=>{
+      if (n.role!=='guest'||!valid(m)) return;
+      this.room=m; this.roster=m.roster; this.netStatus='Waiting for host to start.';
+      if (this.mode==='online') this._waitingScreen();
+      this.ui.refresh();
     });
-    n.on('start', () => { if (n.role === 'guest') this._netRestart(); });
-    n.on('again', () => {
-      if (n.role !== 'host') return;
-      n.send({ t: 'start' }); this._netRestart();
+    n.on('prepare',m=>{
+      if (n.role!=='guest'||!valid(m)||m.roster.length<2) return;
+      this.room=m; this._prepare(m); n.send({t:'ready',round:this.round});
     });
-    n.on('state', (m) => {
-      if (!this.remote) return;
-      m.rt = performance.now();
-      const b = this.remote.buf;
-      b.push(m);
-      if (b.length > 30) b.shift();
+    n.on('ready',m=>{
+      if (n.role!=='host'||!this.preparing||m.round!==this.round) return;
+      if (!Number.isFinite(m.echo)) {
+        n.sendTo(m.from,{t:'sync',round:this.round,stamp:performance.now()});
+        return;
+      }
+      if (!Number.isFinite(m.clock)) return;
+      this.clockOffsets.set(m.from,m.clock-(performance.now()+m.echo)/2);
+      this.readySeats.add(m.from);
+      if (this.roster.every(d=>this.readySeats.has(d.slot))) {
+        this.greenAt=performance.now()+3500;
+        for (const [slot,offset] of this.clockOffsets) n.sendTo(slot,{t:'go',round:this.round,green:this.greenAt+offset});
+        this._go();
+      }
     });
-    n.on('lap', (m) => { if (m.lap > 1) this._flashLap('OPPONENT · LAP ' + m.lap); });
-    n.on('finish', () => {
-      if (!this.remote) return;
-      const e = this.race.entryOf(this.remote.car);
-      if (e && !e.finished) { e.finished = true; e.finishOrder = ++this.race.finishedCount; }
-      if (!this._finishShown) this._flashLap('OPPONENT FINISHED');
+    n.on('sync',m=>{
+      if (this.preparing && m.round===this.round) n.send({t:'ready',round:m.round,echo:m.stamp,clock:performance.now()});
     });
-    n.on('disconnect', () => {
-      if (this._leaving) return;
-      this._flashLap('OPPONENT LEFT');
-      if (this.mode === 'online') this.setGameMode('single');
-      this.netStatus = 'Opponent left — host a new room or join again.';
-      this.ui?.refresh();
+    n.on('go',m=>{
+      if (this.preparing && m.round===this.round && Number.isFinite(m.green)) {
+        this.greenAt=m.green; this._go();
+      }
     });
-    n.on('error', (err) => {
-      this.netStatus = 'Network error: ' + (err?.type || err?.message || err);
-      this.ui?.refresh();
+    n.on('contacts',m=>receiveContacts(this,m));
+    n.on('depart',slot=>this._depart(slot));
+    n.on('left',m=>{ if(m.round===this.round) this._depart(m.slot); });
+    for (const kind of ['state','lap','finish']) n.on(kind,m=>{
+      if (this.mode!=='online'||m.round!==this.round) return;
+      if (kind==='finish' && n.role==='guest' && m.from===n.slot) {
+        this.finishSeats[m.order-1]=m.from;
+        if (this._finishShown) this._showFinish();
+        return;
+      }
+      const r=this.remotes.find(x=>x.slot===m.from);
+      if (!r) return;
+      if (kind==='state') {
+        if (acceptState(this,r,m) && n.role==='host') n.send(m,m.from);
+      } else if (kind==='lap') {
+        if (n.role==='host') n.send(m,m.from);
+        if (m.lap>1) this._flashLap('P'+(m.from+1)+' · LAP '+m.lap);
+      } else {
+        if (n.role==='host') this._recordFinish(m.from,m.time);
+        else this.finishSeats[m.order-1]=m.from;
+        const e=this.race.entryOf(r.car);
+        if (e) { e.finished=true; e.finishOrder=this.finishSeats.indexOf(m.from)+1; }
+      }
     });
+    n.on('disconnect',()=>{
+      this.leaveOnline('Host disconnected. Create or join another room.');
+      this._waitingScreen();
+    });
+    n.on('error',e=>{ this.netStatus=e.message || 'Connection error'; this.ui.refresh(); });
   }
 
-  // Restart button in online mode: guest asks the host, host restarts both.
   requestRematch() {
-    if (this.mode !== 'online' || !this.net.connected) { this.restart(); return; }
-    if (this.net.role === 'host') { this.net.send({ t: 'start' }); this._netRestart(); }
-    else this.net.send({ t: 'again' });
+    if (this.net.role==='host' && this.finishSeats.length>=this.roster.length) this.returnLobby();
+    else { this.ui.open(); this.ui.showPage(8); }
   }
 
   _netTick(raw) {
     if (!this.net.connected) return;
     this._netAcc = (this._netAcc || 0) + raw;
     if (this._netAcc < this.net.sendInterval) return;
-    this._netAcc = 0;
+    this._netAcc %= this.net.sendInterval;
     const c = this.players[0]?.car;
     if (!c) return;
-    const r = (v) => Math.round(v * 100) / 100;
-    this.net.send({
-      t: 'state', x: r(c.position.x), y: r(c.position.y), z: r(c.position.z),
-      h: r(c.heading), s: r(c.steer), f: r(c.fwdSpeed), l: r(c.latSpeed), k: Math.round(c.speedKmh),
-      n: c.nosActive ? 1 : 0, d: c.drifting ? 1 : 0, b: c._braking ? 1 : 0,
-    });
+    this._sendRace({t:'state', ...motion(c), seq:++this.stateId, ack:this.hitId, stamp:performance.now()});
   }
 
   // Render the opponent ~100 ms in the past, interpolating between two snapshots.
-  _updateRemote(dt) {
-    const R = this.remote;
+  _updateRemote(dt,R) {
     if (!R || !R.buf.length) return;
     const car = R.car, b = R.buf;
     const t = performance.now() - this.net.interpDelay;
@@ -1052,6 +1225,10 @@ export class Game {
     car.heading = a.h + dh * k;
     car.steer = lerp(a.s, z.s);
     car.fwdSpeed = lerp(a.f, z.f); car.latSpeed = lerp(a.l, z.l);
+    // Contacts need world-space velocity, including the sideways drift component.
+    const sin = Math.sin(car.heading), cos = Math.cos(car.heading);
+    car.vel.x = sin * car.fwdSpeed + cos * car.latSpeed;
+    car.vel.z = cos * car.fwdSpeed - sin * car.latSpeed;
     car.speed = Math.hypot(car.fwdSpeed, car.latSpeed);
     car.speedKmh = lerp(a.k, z.k);
     car.slipAngle = Math.atan2(Math.abs(car.latSpeed), Math.max(1, Math.abs(car.fwdSpeed)));
@@ -1063,8 +1240,11 @@ export class Game {
   _render() {
     const w = this._viewWidth ?? innerWidth, h = this._viewHeight ?? innerHeight, r = this.renderer;
     const split = this.mode === 'coop' && this.players.length === 2;
-    const post = !split && this.bloom;
+    const post = !split && !this.fastPath && this.bloom;
     const renderPlayer = (p) => {
+      const eye = p.camera.cam.position;
+      for (const a of this.ais) updateRival(a.car, eye);
+      for (const r of this.remotes) updateRival(r.car, eye);
       const visible = p.car.group.visible;
       if (p.camera.hideCarBody) p.car.group.visible = false;
       try {

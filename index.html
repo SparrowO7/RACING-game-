@@ -9,7 +9,20 @@
      build runs with no internet connection. node_modules is excluded from the packaged
      app, so the copy must live here rather than being resolved from there. -->
 <script type="importmap">
-{ "imports": { "three": "./vendor/three.module.js" } }
+{
+  "imports": {
+    "three": "./vendor/three.module.js",
+    "./js/game.js": "./js/game.js?v=drift-1",
+    "./js/race.js": "./js/race.js?v=drift-1",
+    "./js/maps.js": "./js/maps.js?v=drift-1",
+    "./js/track.js": "./js/track.js?v=drift-1",
+    "./js/road-design.js": "./js/road-design.js?v=drift-1",
+    "./js/ui.js": "./js/ui.js?v=drift-1",
+    "./js/quality.js": "./js/quality.js?v=drift-1",
+    "./js/audio.js": "./js/audio.js?v=drift-2",
+    "./js/ambience.js": "./js/ambience.js?v=drift-1"
+  }
+}
 </script>
 </head>
 <body>
@@ -56,63 +69,63 @@
 <!-- pause / main menu -->
 <div id="menu" class="hidden">
   <div class="panel">
-    <h1>NEON STREET RUN</h1>
+    <header class="pit-head"><h1>NEON STREET RUN</h1><button data-back hidden>← BACK</button></header>
+    <div class="pit-home">
     <div class="row"><button data-act="resume">▶ RESUME</button><button data-act="restart">⟲ RESTART RACE</button><button data-act="exit">EXIT TO MENU</button></div>
-    <p class="tip" id="pause-status"></p>
-
+    <p class="tip" id="pause-status"></p><nav aria-label="Settings" class="pit-links">
+      <button data-page="0" aria-controls="pit-0"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7h5l2-3h6l2 3h5v13H2z M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0"/></svg><span>Camera<small></small></span></button>
+      <button data-page="1" aria-controls="pit-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16v-5l3-6h12l3 6v7H3z M4 11h16 M6 14h2m8 0h2 M5 18v2m14-2v2"/></svg><span>Garage<small></small></span></button>
+      <button data-page="2" aria-controls="pit-2"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4l14 2-3 4 3 4-14-2"/></svg><span>Race setup<small></small></span></button>
+      <button data-page="3" aria-controls="pit-3"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17L9 5q2-3 5 0l7 10q2 5-4 5H7q-5 0-4-3z M10 15l2-4 3 4z"/></svg><span>Circuit<small></small></span></button>
+      <button data-page="4" aria-controls="pit-4"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h20v13H2z M12 17v4m-5 0h10"/></svg><span>Graphics<small></small></span></button>
+      <button data-page="5" aria-controls="pit-5"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-5v16l-5-5H3z M16 9q3 3 0 6 M19 5q6 7 0 14"/></svg><span>Sound<small></small></span></button>
+      <button data-page="6" aria-controls="pit-6"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14m7-14v14M19 5v7H5"/></svg><span>Driving<small></small></span></button>
+      <button data-page="7" aria-controls="pit-7"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h20v14H2z M6 10h1m4 0h1m4 0h1M8 15h8"/></svg><span>Controls<small></small></span></button>
+      <button data-page="8" aria-controls="pit-8"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M2 21v-2q0-5 7-5t7 5v2M16 5a3 3 0 0 1 0 6m2 3q4 1 4 6"/></svg><span>Online lobby<small>2–4 drivers</small></span></button>
+    </nav></div>
+    <section id="pit-0" class="pit-page" hidden>
     <h2>CAMERA</h2>
     <div class="row cameras"></div>
     <p class="tip">Camera changes apply immediately. Driver view uses a lightweight cabin.</p>
-
-    <div id="tilt-settings">
-      <h2>TILT STEERING</h2>
-      <div class="row">
-        <button id="invert-tilt" data-touch="invert" aria-pressed="false" hidden>INVERT TILT</button>
-        <button id="center-tilt" data-touch="center" hidden>CENTER TILT</button>
-      </div>
-      <p class="tip">Enable TILT while driving. Hold the phone comfortably when resuming to center steering.</p>
+    </section>
+    <section id="pit-1" class="pit-page" hidden>
+    <h2>GARAGE</h2>
+    <div class="garage">
+      <div class="row cars" aria-label="Choose your car"></div>
+          <div id="garage-preview" role="img" aria-label="Selected car preview"><span>Select a car to preview its style</span></div>
+      <p class="car-blurb" id="car-blurb"></p>
+      <div class="stats" id="car-stats"></div>
+      <div class="swatch-group"><span>PAINT</span><div class="swatches paints"></div></div>
+      <div class="swatch-group"><span>GLOW</span><div class="swatches glows"></div></div>
+      <div class="swatch-group"><span>WHEELS</span><div class="row wheels"></div></div>
+      <p class="garage-note">Looks are cosmetic — only the car you pick changes how it drives.</p>
     </div>
-
+    </section>
+    <section id="pit-2" class="pit-page" hidden>
     <h2>MODE</h2>
     <div class="row"><button data-mode="single">SINGLE · vs 3 AI</button><button data-mode="coop">2-PLAYER · SPLIT</button></div>
-    <div class="online-lobby" id="online-lobby">
-      <div class="row">
-        <button data-act="host">ONLINE · HOST ROOM</button>
-        <input id="room-code" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false" aria-label="Room code">
-        <button data-act="join">JOIN</button>
-        <button data-act="leave" class="leave">LEAVE</button>
-      </div>
-      <p class="net-status" id="net-status" aria-live="polite"></p>
-    </div>
-
     <h2>AI DIFFICULTY</h2>
     <div class="row difficulty" role="group" aria-label="AI difficulty"></div>
-    <p class="tip" id="difficulty-tip"></p>
-
-    <h2>GEARBOX</h2>
-    <div class="row gearbox" role="group" aria-label="Gearbox"></div>
-    <p class="tip">MANUAL: press E to shift up when it flashes (P2: .), down-shifts are automatic · AUTO: the box shifts for you · press G in a race to switch</p>
-
-    <h2>LAPS</h2>
+    <p class="tip" id="difficulty-tip"></p><h2>LAPS</h2>
     <div class="row laps-row">
       <button data-laps="1">1</button><button data-laps="2">2</button><button data-laps="3">3</button>
       <button data-laps="5">5</button><button data-laps="8">8</button>
     </div>
-
+<p class="tip">Changing mode, difficulty, laps or circuit restarts the race.</p>
+    </section>
+    <section id="pit-3" class="pit-page" hidden>
     <h2>MAP</h2>
     <div class="row maps"></div>
 
     <h2>TIME OF DAY</h2>
     <div class="row times"></div>
-
+<p class="tip">Changing mode, difficulty, laps or circuit restarts the race.</p>
+    </section>
+    <section id="pit-4" class="pit-page" hidden>
     <h2>GRAPHICS</h2>
     <div class="row quality"></div>
-
-    <div class="row haptics-row" id="haptics-row" hidden>
-      <button data-haptics="on">VIBRATION ON</button>
-      <button data-haptics="off">VIBRATION OFF</button>
-    </div>
-
+    </section>
+    <section id="pit-5" class="pit-page" hidden>
     <h2>SOUND</h2>
     <div class="row sound-row"><button data-sound="toggle" aria-pressed="true">SOUND: ON · MUTE ALL</button></div>
     <div class="row">
@@ -125,22 +138,24 @@
       <button data-nature="on">NATURE ON</button>
       <button data-nature="off">NATURE OFF</button>
     </div>
-
-    <h2>GARAGE</h2>
-    <div class="garage">
-      <div class="row cars" aria-label="Choose your car"></div>
-          <div id="garage-preview" role="img" aria-label="Selected car preview"><span>Select a car to preview its style</span></div>
-      <p class="car-blurb" id="car-blurb"></p>
-      <div class="stats" id="car-stats"></div>
-      <div class="swatch-group"><span>PAINT</span><div class="swatches paints"></div></div>
-      <div class="swatch-group"><span>GLOW</span><div class="swatches glows"></div></div>
-      <div class="swatch-group"><span>WHEELS</span><div class="row wheels"></div></div>
-      <p class="garage-note">Looks are cosmetic — only the car you pick changes how it drives.</p>
+    </section>
+    <section id="pit-6" class="pit-page" hidden>
+    <h2>GEARBOX</h2>
+    <div class="row gearbox" role="group" aria-label="Gearbox"></div>
+    <p class="tip">MANUAL: press E to shift up when it flashes (P2: .), down-shifts are automatic · AUTO: the box shifts for you · press G in a race to switch</p><div id="tilt-settings">
+      <h2>TILT STEERING</h2>
+      <div class="row">
+        <button id="invert-tilt" data-touch="invert" aria-pressed="false" hidden>INVERT TILT</button>
+        <button id="center-tilt" data-touch="center" hidden>CENTER TILT</button>
+      </div>
+      <p class="tip">Enable TILT while driving. Hold the phone comfortably when resuming to center steering.</p>
+    </div><div class="row haptics-row" id="haptics-row" hidden>
+      <button data-haptics="on">VIBRATION ON</button>
+      <button data-haptics="off">VIBRATION OFF</button>
     </div>
-
-    <div class="row"><button data-act="info">ℹ INFO / CONTROLS</button></div>
-
-    <div id="info-panel" class="hidden">
+    </section>
+    <section id="pit-7" class="pit-page" hidden>
+    <div id="info-panel">
       <h3>How to play</h3>
       <p>Finish the laps ahead of the pack. Tap the handbrake to swing the tail out, then hold the slide with counter-steer and throttle — grip builds back as the slip angle comes down. Tight corner? Lift off W while steering and the nose tucks in; press W again and the tail steps out to swing it round further. Mix lift and throttle to turn the car through an L. In MANUAL, shift up to unlock more speed. Save nitrous for the straights.</p>
       <table>
@@ -155,8 +170,27 @@
       </table>
       <p class="gears">Gears &nbsp; <b>G1</b> ≤60 &nbsp; <b>G2</b> ≤110 &nbsp; <b>G3</b> ≤175 &nbsp; <b>G4</b> ≤250 km/h &nbsp;·&nbsp; HUD shows <b>A</b> (auto) or <b>M</b> (manual)</p>
     </div>
-
-    <p class="tip">ESC resumes · changing mode, laps, map or AI difficulty restarts the race · keys 1 / 2 switch mode</p>
+    </section>
+    <section id="pit-8" class="pit-page online-lobby" hidden>
+      <h2>ONLINE LOBBY</h2>
+      <div id="room-entry">
+        <button data-act="host">CREATE ROOM</button>
+        <div class="row">
+          <input id="room-code" maxlength="5" placeholder="ROOM CODE" autocomplete="off" spellcheck="false" aria-label="Room code">
+          <button data-act="join">JOIN</button>
+        </div>
+      </div>
+      <div id="room-card" hidden>
+        <div class="room-heading"><strong id="room-id"></strong><b id="room-count"></b></div>
+        <p id="room-settings"></p>
+        <ol id="room-seats" aria-label="Drivers"></ol>
+      </div>
+      <p class="net-status" id="net-status" aria-live="polite"></p>
+      <div class="row">
+        <button data-act="launch" hidden>START RACE</button>
+        <button data-act="leave" class="leave" hidden>LEAVE ROOM</button>
+      </div>
+    </section>
   </div>
 </div>
 
@@ -178,8 +212,11 @@
   <span>NEON STREET RUN is built for landscape. Turn your phone sideways to drive.</span>
 </div>
 
-<div id="loading">NEON STREET RUN<small>loading…</small></div>
+<div id="loading">NEON STREET RUN
+  <small role="status">Loading circuit…</small>
+  <a href="">Retry</a>
+</div>
 
-<script type="module" src="js/main.js"></script>
+<script type="module" src="js/main.js?v=drift-1"></script>
 </body>
 </html>

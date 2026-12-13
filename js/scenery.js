@@ -60,10 +60,12 @@ export function buildDistrict(group, track, theme, quality, glows) {
   if (district !== 'canyon' && district !== 'airport') {
     const count = quality.id === 'low' ? 12 : 22;
     for (let i = 0; i < count; i++) {
+      if ((i + 0.3) / count * track.waypoints.length < 13) continue;
       const a = anchor((i + 0.3) / count, track.width / 2 + 17, 10);
       if (!a) continue;
-      a.angle += Math.PI / 2;
-      const h = 5 + random() * 5;
+      const center = track.waypoints[Math.floor((i + .3) / count * track.waypoints.length)];
+      a.angle = Math.atan2(center.x - a.x, center.z - a.z);
+      const h = Math.max(i % 5 === 0 ? 7.4 : 5, 5 + random() * 5);
       local(a, colors[i % 4], 0, h / 2, 0, 13, h, 7);
       local(a, concrete, 0, 0.22, 1, 15, 0.44, 11);
       local(a, metal, 0, h + 0.18, 0, 13.6, 0.36, 7.6);
@@ -71,13 +73,28 @@ export function buildDistrict(group, track, theme, quality, glows) {
         local(a, glass, x, 2.05, 3.55, 3.2, 3.1, 0.08);
         local(a, warm, x, 3.7, 3.60, 3.1, 0.09, 0.10);
       }
+      // Recessed glazing, door frames and upper apartment windows.
+      local(a, metal, 0, 2.05, 3.62, .12, 3.1, .12);
+      if (quality.id !== 'low') {
+        for (const x of [-5.95, -2, 2, 5.95])
+          local(a, pale, x, 2.25, 3.65, .3, 3.65, .42);
+        if (h > 6.9 && i % 5 !== 0) {
+          for (const x of [-4.5,-1.5,1.5,4.5]) {
+            local(a, glass, x, h-1.55, 3.54, 2.3, 1.65, .12);
+            local(a, i % 2 ? warm : pale, x, h-.82, 3.63, 2.3, .13, .1);
+          }
+          local(a, concrete, 0, h-2.45, 3.7, 13.2, .18, .65);
+        }
+        local(a, concrete, 3, h+.85, -1, 3.6, 1.34, 2.4);
+        local(a, metal, 3, h+1.55, -1, 3.8, .14, 2.6);
+      }
       local(a, glow, 0, 4.5, 3.7, 11, 0.10, 0.20);
       local(a, metal, 0, 4.1, 4.1, 13, 0.20, 1.2);
       if (quality.id !== 'low' && random() < 0.75) parked(a, -3.2 + random() * 2, 8.4, colors[(i + 1) % 4], random() < 0.5);
       if (quality.id !== 'low' && random() < 0.45) parked(a, 3.6, 8.4, [pale, metal, colors[(i + 3) % 4]][i % 3], random() < 0.5);
       if (i % 5 === 0) {
         const s = Math.sin(a.angle), c = Math.cos(a.angle);
-        sign({x: a.x + s * 3.72, z: a.z + c * 3.72, angle: a.angle}, ['AFTER HOURS', 'MOTOR WORKS', 'PORT / 09', 'NIGHT MARKET', 'FUEL & CO.'][i / 5 % 5], 'OPEN LATE  /  STREET DIVISION', 9, 2.5, h - 1);
+        sign({x: a.x + s * 3.72, z: a.z + c * 3.72, angle: a.angle}, ['AFTER HOURS', 'MOTOR WORKS', 'PORT / 09', 'NIGHT MARKET', 'FUEL & CO.'][i / 5 % 5], 'OPEN LATE  /  STREET DIVISION', 9, 2.5, h - 1.45);
       }
     }
   }
@@ -105,6 +122,7 @@ export function buildDistrict(group, track, theme, quality, glows) {
     const geometry = new THREE.CylinderGeometry(0.65, 1, 1, 7, 1);
     const mesas = [[], [], []], dummy = new THREE.Object3D();
     for (let i = 0; i < 58; i++) {
+      if (i < 4) continue; // leave room for the starting grandstands
       const a = anchor(i / 58, track.width / 2 + 24 + random() * 30, 17);
       if (!a) continue;
       const height = 16 + random() * 45, width = 9 + random() * 8;
@@ -122,7 +140,7 @@ export function buildDistrict(group, track, theme, quality, glows) {
       im.castShadow = true; im.receiveShadow = true; group.add(im);
     }
     const a = anchor(0.1, track.width / 2 + 25, 12);
-    if (a) { a.angle += Math.PI / 2; sign(a, 'RED ROCK PASS', 'ELEV. 2048 M   /   SECTOR 03', 17, 5, 8); }
+    if (a) { a.angle += Math.PI / 2; sign(a, 'RAZOR PASS', 'RIDGE ROAD   /   SECTOR 01', 17, 5, 8); }
   } else if (district === 'airport') {
     for (let i = 0; i < 6; i++) {
       const a = anchor((i + 0.4) / 6, track.width / 2 + 50, 28);
@@ -147,9 +165,9 @@ export function buildDistrict(group, track, theme, quality, glows) {
   } else if (district === 'marina') {
     // Piers and small yachts sit within the central water, safely inside the circuit.
     for (let i = -2; i <= 2; i++) {
-      addBox(wood, i * 17, 0.45, 0, 3, 0.6, 48);
+      addBox(wood, 44 + i * 17, 0.45, 51, 3, 0.6, 48);
       for (let j = -1; j <= 1; j++) {
-        const x = i * 17 + 6, z = j * 14;
+        const x = 44 + i * 17 + 6, z = 51 + j * 14;
         addBox(pale, x, 0.65, z, 5, 1.2, 10);
         addBox(glass, x, 1.6, z - 1, 3.4, 1.2, 4.6);
         addBox(pale, x, 2.3, z - 1, 3.8, 0.2, 5);
@@ -175,7 +193,24 @@ export function buildDistrict(group, track, theme, quality, glows) {
       addBox(glow, 0, 28 + i * 24, 0, 30.5 - i * 4, 0.35, 30.5 - i * 4);
     }
     addBox(metal, 0, 141, 0, 0.8, 45, 0.8);
-    addBox(pale, 0, 1, 0, 60, 2, 60);
+    addBox(pale, 0, 1, 0, 50, 2, 46);
+  }
+  // Modular spectator stands beside the grid. Reuse the district material batches.
+  for (const i of [0, 4, 8]) {
+    const stand = anchor(i / track.waypoints.length, track.width / 2 + 13, 9);
+    if (!stand) continue;
+    for (let row=0;row<5;row++) {
+      const x=row*1.55-3, y=1.45+row*.84;
+      local(stand,concrete,x,y/2,0,1.6,y,22);
+      for(let seat=-10;seat<=10;seat++) {
+        if (seat%7===0) continue;
+        local(stand,random()<.28?pale:colors[1],x,y+.28,seat,.75,.54,.82);
+      }
+    }
+    for (const z of [-10,0,10]) local(stand,metal,4.6,4.6,z,.32,9.2,.32);
+    local(stand,metal,0,9.2,0,11,.45,23);
+    local(stand,glow,-5.5,9.1,0,.18,.35,23);
+    local(stand,warm,-4.8,8.9,0,.3,.15,21);
   }
   // Each material has one draw call, regardless of how many facade ribs it contains.
   const geo = new THREE.BoxGeometry(1, 1, 1);

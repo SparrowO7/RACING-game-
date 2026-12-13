@@ -7,15 +7,15 @@ import * as THREE from 'three';
 import { damp, clamp } from './utils.js';
 
 export const CAMERA_MODES = [
-  { id: 'far', name: 'FAR CHASE', back: 9, height: 4.2, ahead: 7, lookHeight: 1.3 },
-  { id: 'close', name: 'CLOSE CHASE', back: 6.3, height: 2.7, ahead: 8, lookHeight: 1.15 },
+  { id: 'far', name: 'FAR CHASE', back: 9, height: 3.65, ahead: 8, lookHeight: 1.08 },
+  { id: 'close', name: 'CLOSE CHASE', back: 5.82, height: 2.19, ahead: 9, lookHeight: 1.15 },
   { id: 'hood', name: 'HOOD', back: 6.3, height: 2.7, ahead: 8, lookHeight: 1.15 },
   { id: 'cockpit', name: 'COCKPIT / DRIVER', back: 6.3, height: 2.7, ahead: 8, lookHeight: 1.15 },
 ];
 
 export class ChaseCamera {
   constructor(aspect, mode = 'far') {
-    this.baseFov = 65;
+    this.baseFov = 59;
     this.maxFov = 80;
     this.cam = new THREE.PerspectiveCamera(this.baseFov, aspect, 0.1, 3000);
     this._pos = new THREE.Vector3(0, 5, -12);

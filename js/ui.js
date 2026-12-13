@@ -7,11 +7,42 @@ import { GaragePreview } from './garage-preview.js';
 import { MAPS } from './maps.js';
 import { CARS, PAINTS, GLOWS, WHEELS, carById, statBars } from './cars.js';
 import { TIMES } from './timeofday.js';
-import { QUALITY_LIST } from './quality.js';
+import { QUALITY_LIST, RESOLUTION_STEPS } from './quality.js';
 import { CAMERA_MODES } from './camera.js';
 import { AI_DIFFICULTY } from './ai.js';
 
 const hex = (n) => '#' + n.toString(16).padStart(6, '0');
+
+import { controlPoints, splineLoop, loopBounds, loopNormals } from './trackgeom.js';
+import { branchPath, shortcutIndices } from './shortcut-geom.js';
+
+// Use the race centreline and its branch samples. The three colours divide
+// the drawing into equal thirds, independent of lap timing.
+function circuitDiagram(map) {
+  const {points, length} = splineLoop(controlPoints(map.shape, map.rx, map.rz), 6);
+  const {minX,maxX,minZ,maxZ} = loopBounds(points);
+  const scale = Math.min(266/(maxX-minX), 154/(maxZ-minZ));
+  const xy = p => [160+(p.x-(maxX+minX)/2)*scale, 96+(p.z-(maxZ+minZ)/2)*scale];
+  const path = pts => 'M'+pts.map(p=>xy(p).map(v=>v.toFixed(1)).join(',')).join('L');
+  const n = points.length, loop = [...points,points[0]];
+  const forks = map.shortcuts || [];
+  const branches = shortcutIndices(forks,n).map(({a,b},i)=>
+    branchPath(points,loopNormals(points),null,a,b,{k:forks[i].k ?? .5})).filter(Boolean);
+  const markers = [0,.13,.45,.8].map(f=>{
+    const k=Math.round(f*n), [x,y]=xy(points[k]), [u,v]=xy(loop[k+1]);
+    const angle=Math.atan2(v-y,u-x)*180/Math.PI;
+    const symbol=k ? '<path fill="#081223" d="M-5 -4L5 0L-5 4L-2 0Z"/>' :
+      '<rect x="-5" y="-10" width="10" height="20" fill="white" stroke="#081223" stroke-width="2"/><path fill="#081223" d="M-4 -9h4v5h-4zM0 -4h4v4H0zM-4 0h4v4h-4zM0 4h4v5H0z"/>';
+    return '<g transform="translate('+x+' '+y+') rotate('+angle+')">'+symbol+'</g>';
+  });
+  const svg = '<svg role="img" aria-label="'+map.name+' circuit layout" viewBox="0 0 320 192">'+
+    branches.map(b=>'<path d="'+path(b.points)+'" fill="none" stroke="#c1cce0" stroke-dasharray="5 4" stroke-width="2.6"/>').join('')+
+    '<path d="'+path(points)+'Z" stroke="#020714" fill="none" stroke-width="15" stroke-linejoin="round"/>'+
+    ['#ff527f','#ffce54','#40e5fa'].map((color,i)=>
+      '<path d="'+path(loop.slice(Math.round(n*i/3),Math.round(n*(i+1)/3)+1))+'" fill="none" stroke="'+color+'" stroke-width="10" stroke-linejoin="round"/>').join('')+
+    markers.join('')+'</svg>';
+  return {svg, distance:(length/1000).toFixed(2)+' km'};
+}
 
 export class UI {
   constructor(game) {
@@ -21,6 +52,9 @@ export class UI {
     this.infoPanel = document.getElementById('info-panel');
     this._build();
     this._wire();
+    this.home = this.menu.querySelector('.pit-home');
+    this.backButton = this.menu.querySelector('[data-back]');
+    this.links = [...this.menu.querySelectorAll('[data-page]')];
     const previewHost = document.getElementById('garage-preview');
     if (previewHost && typeof WebGLRenderingContext !== 'undefined') {
       try { this.preview = new GaragePreview(previewHost, this.menu); }
@@ -42,6 +76,33 @@ export class UI {
     const maps = this.menu.querySelector('.maps');
     maps.innerHTML = '';
     MAPS.forEach((m, i) => mk(maps, 'map', String(i), m.name));
+    const atlas = document.createElement('div');
+    atlas.className = 'atlas';
+    maps.before(atlas);
+    atlas.append(maps);
+    const chart = document.createElement('div');
+    chart.className = 'route-chart';
+    chart.innerHTML = '<div class="route-title" aria-live="polite"></div><div class="route-svg"></div>'+
+      '<div class="route-key"><span>▦ Start / finish</span><span>┄ Shortcut</span></div>'+
+      '<button type="button" data-use-track>USE CIRCUIT</button>';
+    atlas.append(chart);
+    const diagrams = new Map();
+    this.previewMap = i => {
+      this.viewedMap = i;
+      if (!diagrams.has(i)) diagrams.set(i,circuitDiagram(MAPS[i]));
+      const diagram = diagrams.get(i);
+      chart.querySelector('.route-title').textContent = MAPS[i].name+' · '+diagram.distance;
+      chart.querySelector('.route-svg').innerHTML = diagram.svg;
+      chart.querySelector('.route-key span:last-child').textContent = MAPS[i].drift
+        ? 'Link drifts up to 5x' : '┄ Shortcut';
+      maps.querySelectorAll('[data-map]').forEach((b,k)=>{
+        b.classList.toggle('active',k===i);
+        b.setAttribute('aria-pressed',String(k===i));
+      });
+      const apply = chart.querySelector('[data-use-track]');
+      apply.disabled = i===this.game.mapIndex || this.game.mode==='online' || this.game.net.role==='guest';
+      apply.textContent = i===this.game.mapIndex ? '✓ CURRENT CIRCUIT' : 'USE CIRCUIT';
+    };
 
     const times = this.menu.querySelector('.times');
     times.innerHTML = '';
@@ -53,6 +114,21 @@ export class UI {
     quality.innerHTML = '';
     QUALITY_LIST.forEach((q) => mk(quality, 'quality', q.id, q.name));
 
+    const perf = document.createElement('div');
+    perf.innerHTML = '<h2>RENDERING</h2><div class="row perf-row"></div>'+
+      '<p class="tip">Auto switches to Fast below 45 FPS. Fast skips bloom, speed blur and shadow maps without lowering resolution.</p>'+
+      '<div class="row perf-info"><button data-fps>FPS</button><span>Resume to measure FPS</span></div>';
+    perf.insertAdjacentHTML('afterbegin', '<h2>RESOLUTION <span class="render-size"></span></h2><div class="row perf-row resolution"></div>');
+    this.renderSize = perf.querySelector('.render-size');
+    const scales = perf.querySelector('.resolution');
+    for (const value of RESOLUTION_STEPS) mk(scales,'resolution',value,value === 100 ? 'Max' : value+'%');
+    quality.after(perf);
+    const modes=perf.querySelector('.perf-row:not(.resolution)');
+    for (const id of ['auto','fast','full']) mk(modes,'renderMode',id,id.toUpperCase());
+    this.lastRate=perf.querySelector('.perf-info span');
+    this.meter=document.createElement('span');
+    this.meter.id='fps-meter';
+    document.getElementById('hud').appendChild(this.meter);
     const cameras = this.menu.querySelector('.cameras');
     cameras.innerHTML = '';
     CAMERA_MODES.forEach(c => mk(cameras, 'camera', c.id, c.name));
@@ -107,19 +183,33 @@ export class UI {
       g.audio?.click();
       const d = b.dataset;
 
+      if (d.page !== undefined) return this.showPage(Number(d.page));
+      if (d.back !== undefined) return this.showPage();
+      if (d.act==='launch') {
+        if (g.mode==='online') g.returnLobby(); else g.startOnline();
+        return;
+      }
       if (d.act === 'resume') this.close();
-      else if (d.act === 'restart') { g.mode === 'online' ? g.requestRematch() : g.restart(); this.close(); }
+      else if (d.act === 'restart') { if (g.mode==='online') g.requestRematch(); else { g.restart(); this.close(); } }
       else if (d.act === 'host') g.hostOnline();
       else if (d.act === 'join') g.joinOnline(document.getElementById('room-code').value);
       else if (d.act === 'leave') g.leaveOnline();
-      else if (d.act === 'exit') g.exitToMenu();
-      else if (d.act === 'info') this.infoPanel.classList.toggle('hidden');
+      else if (d.act === 'exit') { if (g.net.active) g.leaveOnline(); g.exitToMenu(); }
+
       else if (d.mode) g.setGameMode(d.mode);
       else if (d.laps) g.setLaps(+d.laps);
       else if (d.difficulty) g.setAIDifficulty(d.difficulty);
       else if (d.gearbox) g.setGearbox(d.gearbox);
-      else if (d.map !== undefined) g.loadMap(+d.map);
+      else if (d.map !== undefined) this.previewMap(+d.map);
+      else if (d.useTrack !== undefined && this.viewedMap !== g.mapIndex) g.loadMap(this.viewedMap);
       else if (d.time) g.setTimeOfDay(d.time);
+      else if (d.resolution) g.setResolution(Number(d.resolution));
+      else if (d.renderMode) g.setRenderMode(d.renderMode);
+      else if (d.fps !== undefined) {
+        g.showFps=!g.showFps;
+        try { localStorage.setItem('nsr-fps',g.showFps?'on':'off'); } catch {}
+        this.refresh();
+      }
       else if (d.quality) g.setQuality(d.quality);
       else if (d.camera) g.setCameraMode(d.camera);
       else if (d.touch === 'invert') g.touch?.invertTilt();
@@ -146,12 +236,27 @@ export class UI {
     });
   }
 
+  showPage(index = null, focus = true) {
+    const previous = this.page;
+    this.page = index;
+    if (index === 3) this.previewMap(this.game.mapIndex);
+    this.home.hidden = index !== null;
+    this.backButton.hidden = index === null;
+    this.menu.querySelectorAll('.pit-page').forEach((page, i) => page.hidden = i !== index);
+    this.menu.querySelector('.panel').scrollTop = 0;
+    if (focus) (index === null ? this.links[previous] : this.backButton)?.focus({preventScroll:true});
+  }
+
   open() {
+    if (this.home) this.showPage(null, false);
     this.hideFinish(); this.menu.classList.remove('hidden');
     this.game.setPaused(true); this.refresh();
     document.getElementById('pause-button').setAttribute('aria-expanded', 'true');
   }
   close() {
+    if (this.game.preparing || (this.game.net?.active && this.game.mode!=='online')) {
+      this.showPage(8); return;
+    }
     this.menu.classList.add('hidden'); this.game.inMainMenu = false;
     this.game.setPaused(false);
     document.getElementById('pause-button').setAttribute('aria-expanded', 'false');
@@ -166,8 +271,52 @@ export class UI {
   }
   hideFinish() { this.finish.classList.add('hidden'); }
 
+  _roomUI() {
+    const g=this.game, net=g.net, active=!!(net.active || g.connecting);
+    const racing=g.mode==='online', host=net.role==='host';
+    const el=id=>document.getElementById(id);
+    const action=name=>this.menu.querySelector('[data-act="'+name+'"]');
+    el('room-entry').hidden=active;
+    el('room-card').hidden=!g.room;
+    action('leave').hidden=!active;
+    action('leave').textContent=g.connecting?'CANCEL':'LEAVE ROOM';
+    const start=action('launch');
+    start.hidden=!g.room || !host;
+    start.disabled=g.preparing || (!racing && (g.roster.length<2 || g.roster.length!==net.links.size+1));
+    start.textContent=g.preparing?'LOADING…':racing?'RETURN ALL TO LOBBY':'START RACE';
+    el('net-status').textContent=g.netStatus || 'Create a room for 2–4 drivers or enter a friend’s five-character code.';
+    if (g.room) {
+      el('room-id').textContent=net.code;
+      el('room-count').textContent=g.roster.length+' / 4 DRIVERS';
+      el('room-settings').textContent=MAPS[g.room.mapIndex].name+' · '+g.room.laps+' laps · '+g.room.timeId;
+      const list=el('room-seats');
+      list.replaceChildren();
+      for (let i=0;i<4;i++) {
+        const driver=g.roster.find(d=>d.slot===i);
+        const row=document.createElement('li'), model=document.createElement('small');
+        row.textContent='P'+(i+1)+(driver ? (i===0?' · HOST':'')+(i===net.slot?' · YOU':'') : ' · Open seat');
+        if (!driver) row.className='empty';
+        else model.textContent=carById(driver.car).name;
+        row.append(model); list.append(row);
+      }
+    }
+    action('restart').disabled=active;
+    action('exit').disabled=active;
+    this.menu.querySelectorAll('[data-mode]').forEach(b=>b.disabled=active);
+    this.menu.querySelectorAll('[data-car],[data-glow],[data-wheels],[data-paint],[data-quality]').forEach(b=>b.disabled=racing);
+    this.menu.querySelectorAll('[data-time],[data-laps]').forEach(b=>b.disabled=racing || (active && !host));
+    this.menu.querySelector('[data-use-track]').disabled=racing || (active && !host) || this.viewedMap===g.mapIndex;
+  }
+
   // Mirror the live game state into the menu: active mode / laps / map / AI difficulty / car / style,
   // plus the selected car's stat bars.
+  showResolution(width, height) {
+    if (!this.renderSize) return;
+    this.renderSize.textContent = width + '×' + height;
+    this.lastRate.textContent = 'Resume to measure FPS';
+    this.meter.textContent = width + '×' + height;
+  }
+
   refresh() {
     const g = this.game;
     const soundToggle = this.menu.querySelector('[data-sound="toggle"]');
@@ -179,19 +328,10 @@ export class UI {
     const mark = (sel, test) => this.menu.querySelectorAll(sel).forEach((b) => b.classList.toggle('active', test(b)));
 
     mark('[data-mode]', (b) => b.dataset.mode === g.mode);
-    // Online lobby: status line, and which buttons make sense right now.
-    const st = document.getElementById('net-status');
-    if (st) {
-      st.textContent = g.netStatus || 'Online 1v1: host a room and share the 5-letter code, or enter your friend’s code.';
-      const busy = !!g.net?.active;
-      this.menu.querySelector('[data-act="host"]').disabled = busy;
-      this.menu.querySelector('[data-act="join"]').disabled = busy;
-      this.menu.querySelector('[data-act="leave"]').classList.toggle('hidden', !busy);
-      this.menu.querySelector('[data-act="host"]').classList.toggle('active', g.mode === 'online');
-    }
-    mark('[data-map]', (b) => Number(b.dataset.map) === g.mapIndex);
+    if (this.page === 3) this.previewMap(this.viewedMap ?? g.mapIndex);
+    if (document.getElementById('room-card')) this._roomUI();
     mark('[data-laps]', (b) => Number(b.dataset.laps) === g.totalLaps);
-    // AI difficulty: only SINGLE has AI rivals (coop = two humans, online = 1v1), so grey it out elsewhere.
+    // AI difficulty: only SINGLE has AI rivals (coop = two humans, online = humans), so grey it out elsewhere.
     mark('[data-difficulty]', (b) => b.dataset.difficulty === g.aiDifficulty);
     const hasAI = g.mode === 'single';
     this.menu.querySelectorAll('[data-difficulty]').forEach((b) => {
@@ -209,6 +349,18 @@ export class UI {
     }
     // AUTO is active while the game is still following the system theme
     mark('[data-time]', (b) => (b.dataset.time === 'auto' ? g.timeAuto : !g.timeAuto && b.dataset.time === g.timeId));
+    if (this.meter) {
+      this.meter.hidden=!g.showFps;
+      const toggle=this.menu.querySelector('[data-fps]');
+      toggle.textContent=g.showFps?'FPS ON':'FPS OFF';
+      toggle.setAttribute('aria-pressed',String(g.showFps));
+      this.menu.querySelectorAll('[data-resolution]').forEach(b => {
+        const active = Number(b.dataset.resolution) === g.resolution;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-pressed', String(active));
+      });
+      mark('[data-render-mode]',b=>b.dataset.renderMode===g.renderMode);
+    }
     mark('[data-quality]', (b) => b.dataset.quality === g.qualityId);
     mark('[data-music]', (b) => b.dataset.music === g.soundscape.music);
     mark('[data-nature]', (b) => (b.dataset.nature === 'on') === g.soundscape.nature);
@@ -216,6 +368,10 @@ export class UI {
     this.menu.querySelector('[data-act="resume"]').textContent = g.inMainMenu ? '▶ START RACE' : g.race.phase === 'finished' ? '▶ RESULTS' : '▶ RESUME';
     document.getElementById('pause-status').textContent = g.inMainMenu ? 'Choose your settings, then start the race.' : 'Race paused · Resume continues; Exit discards this race.';
 
+    if (g.net?.active) {
+      if (g.mode!=='online') this.menu.querySelector('[data-act="resume"]').textContent='OPEN LOBBY';
+      document.getElementById('pause-status').textContent=g.mode==='online'?'Online race continues while the menu is open.':'Choose a car in Garage. The host controls the race.';
+    }
     // Only offer the vibration toggle where the device can actually vibrate, rather than
     // showing a switch that silently does nothing.
     const hapticsRow = document.getElementById('haptics-row');
@@ -236,6 +392,11 @@ export class UI {
     });
 
     const spec = carById(g.p1Car);
+    const current = key => this.menu.querySelector('[data-' + key + '].active')?.textContent || '';
+    const values = [current('camera'), spec.name, current('mode') || 'Online',
+      MAPS[g.mapIndex]?.name, current('quality'), g.audio?.enabled ? current('music') : 'Muted',
+      current('gearbox'), 'How to play',g.room ? g.net.code+' · '+g.roster.length+'/4' : '2–4 drivers'];
+    this.links?.forEach((button,i) => button.querySelector('small').textContent = values[i]);
     this.preview?.select(g.p1Car, g.p1Style);
     this.menu.querySelectorAll('[data-car]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.car === g.p1Car)));
     const blurb = document.getElementById('car-blurb');

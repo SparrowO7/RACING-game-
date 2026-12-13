@@ -88,13 +88,15 @@ for (const map of MAPS) {
   const { points, normals } = setupMap(map);
   const lim = map.width / 2 - 1;
   const mk = (diff) => (car) => new AIController(car, points, { normals, width: map.width, difficulty: diff, personality: { consistency: 1 } });
-  const hard = soloRun(map, points, normals, mk('hard'), 90);
+  // Allow two timed laps on longer street circuits, keeping all driving assertions intact.
+  const seconds = Math.max(90, Math.ceil(points.length * 6 / 12));
+  const hard = soloRun(map, points, normals, mk('hard'), seconds);
   check(`${map.name}: stays on track`, hard.worst.d < lim, `max ${f2(hard.worst.d)} m / ${lim}, laps ${hard.laps}`);
   if (DIAG) console.log('   ', JSON.stringify(hard.worst, (k, v) => typeof v === 'number' ? +v.toFixed(3) : v));
-  const old = soloRun(map, points, normals, (car) => new OldAI(car, points), 90);
+  const old = soloRun(map, points, normals, (car) => new OldAI(car, points), seconds);
   check(`${map.name}: faster than the old chaser`, hard.lap < old.lap, `${f2(hard.lap)} s vs ${f2(old.lap)} s`);
-  const normal = soloRun(map, points, normals, mk('normal'), 90);
-  const easy = soloRun(map, points, normals, mk('easy'), 100);
+  const normal = soloRun(map, points, normals, mk('normal'), seconds);
+  const easy = soloRun(map, points, normals, mk('easy'), seconds + 10);
   check(`${map.name}: easy > normal > hard lap time`, easy.lap > normal.lap && normal.lap > hard.lap,
     `${f2(easy.lap)} / ${f2(normal.lap)} / ${f2(hard.lap)} s`);
   check(`${map.name}: easy/normal stay on track`, Math.max(easy.worst.d, normal.worst.d) < lim,
@@ -103,7 +105,7 @@ for (const map of MAPS) {
 
 // 2) a 4-car race with contact: everybody finishes laps, nobody grinds the wall, places change
 const CARS4 = ['vector', 'kestrel', 'torrent', 'apex'];
-for (const map of [MAPS[0], MAPS[2], MAPS[4]]) {
+for (const map of MAPS) {
   const { points, normals } = setupMap(map);
   const n = points.length;
   // slowest at the front so overtakes must happen
@@ -132,7 +134,7 @@ for (const map of [MAPS[0], MAPS[2], MAPS[4]]) {
   const wallLim = map.width / 2 - 0.5;
   let samples = 0, wall = 0, hardHits = 0, swaps = 0, worst = 0;
   let order = null;
-  for (let s = 0; s < 120 / DT; s++) {
+  for (let s = 0; s < Math.max(120, n * 6 / 9) / DT; s++) {
     for (let g = 0; g < cars.length; g++) { ais[g].update(DT); stepVehicle(cars[g], ais[g], DT); }
     for (const hit of resolveCarCollisions(cars)) if (hit.impact > 8) hardHits++;
     for (const t of trs) t.step(DT);

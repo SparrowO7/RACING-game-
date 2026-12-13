@@ -60,6 +60,7 @@ export class Car {
     this.slipAngle = 0; this.drifting = false; this.driftHard = false;
     this.gear = 0; this.rpm = 900; this.longAccel = 0; this.frontLoad = 1; this.rearLoad = 1; this.nos = 100; this.nosActive = false;
     this.surfaceGrip = 1;
+    this.hbAmt = 0; this.liftMem = 0; this.driftState = false;
     this._roll = 0; this._pitch = 0;
     this.syncVisuals(0);
   }
@@ -107,7 +108,8 @@ export class Car {
     this.tailMat.emissiveIntensity = braking ? 3.2 : (0.9 + 0.6 * n);
     this.headMat.emissiveIntensity = 1.1 + 0.9 * n;
     if (this.headHaloMat) this.headHaloMat.opacity = 0.25 + 0.5 * n;
-    if (this.beamMat) this.beamMat.opacity = 0.42 * n * n;
+    if (this.beamMat) this.beamMat.opacity = 0.32 * n * n;
+    if (this.rearSpill) this.rearSpill.material.opacity = (braking ? .77 : .26) * n * n;
     if (this.tailHaloMat) {
       this.tailHaloMat.opacity = braking ? 1.0 : 0.3 + 0.4 * n;
       this.tailHaloMat.size = (this._tailHaloSize || 0.95) * (braking ? 1.5 : 1);

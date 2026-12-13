@@ -20,6 +20,39 @@ export function saveBest(map, t) {
   try { localStorage.setItem(bestKey(map), String(t)); } catch {}
 }
 
+// Optional local skill challenge. Timing, race position and network results
+// are independent of drift points. A brief straight lets the driver transition.
+export class DriftChain {
+  constructor() { this.best = 0; this.end(); }
+
+  end() {
+    this.score = 0;
+    this.multiplier = 1;
+    this.grace = this.hold = this.side = 0;
+  }
+
+  update(car, dt) {
+    if (car.fwdSpeed < 5) { this.end(); return; }
+    if (!car.drifting) {
+      this.hold = 0;
+      this.grace -= dt;
+      if (this.grace <= 0) this.end();
+      return;
+    }
+    this.grace = 1.35;
+    const side = Math.sign(car.latSpeed);
+    // Require a sustained slide on each side to avoid scoring steering jitter.
+    if (side === this.side) this.hold = 0;
+    else if ((this.hold += dt) >= .22) {
+      if (this.side) this.multiplier = Math.min(5, this.multiplier + 1);
+      this.side = side;
+      this.hold = 0;
+    }
+    this.score += Math.min(car.slipAngle,1) * car.speed * dt * 6 * this.multiplier;
+    this.best = Math.max(this.best, Math.round(this.score));
+  }
+}
+
 export class Race {
   constructor() {
     this.phase = 'countdown';

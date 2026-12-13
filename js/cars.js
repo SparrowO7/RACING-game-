@@ -128,7 +128,7 @@ export const CARS = [
     id: 'drifter', massKg: 1250,
     name: 'Tandem RX',
     class: 'Drift',
-    blurb: 'Raised rally special. Loose rear and huge counter-steer lock for long slides.',
+    blurb: 'Widebody drift coupe. Loose rear and huge counter-steer lock for long slides.',
     topSpeedKmh: 238,
     accelScale: 1.05, gripScale: 0.92, steerScale: 1.25, nosPower: 0.95, driftiness: 1.6,
     paint: 0xffffff, accent: 0xff2d95,

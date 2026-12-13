@@ -5,6 +5,8 @@
 // rises again like a real straight-six. Short synthesized blips cover the one-shot SFX.
 // Everything no-ops until init() runs on the first user gesture (browser autoplay rule).
 
+const ENGINE_GAIN = 0.60; // Engine only, before the shared master.
+
 function softClip(k) {
   const n = 1024, curve = new Float32Array(n);
   for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; curve[i] = Math.tanh(x * k); }
@@ -86,7 +88,7 @@ export class GameAudio {
     for (const p of this.parts) p.o.frequency.setTargetAtTime(f * p.mul, t, 0.04);
     const load = 0.4 + throttle * 0.6;
     const boost = nos ? 1.3 : 1;
-    this.engineOut.gain.setTargetAtTime((0.11 + Math.min(speedKmh / 260, 1) * 0.06) * load * boost, t, 0.08);
+    this.engineOut.gain.setTargetAtTime(ENGINE_GAIN * (0.11 + Math.min(speedKmh / 260, 1) * 0.06) * load * boost, t, 0.08);
     this.lp.frequency.setTargetAtTime((340 + rev * 2600 + throttle * 1300) * boost, t, 0.08);
     this.noiseGain.gain.setTargetAtTime((0.02 + rev * 0.05) * load * (nos ? 2.2 : 1), t, 0.1);
     this.noiseBP.frequency.setTargetAtTime(500 + rev * 1600, t, 0.1);

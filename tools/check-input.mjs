@@ -145,13 +145,14 @@ const retinaDesktop = probe(false, 12, 0, 2560, 1440, 2);
 const weakDesktop = probe(false, 2, 0, 1366, 768, 1);
 
 if (phone !== 'low') fail('detectQuality', `a phone should get low, got ${phone}`);
-// a normal tablet should keep its shadows rather than being punished for being a tablet
+// a normal tablet keeps the medium scenery budget
 if (tablet !== 'medium') fail('detectQuality', `a 2x 820x1180 tablet should get medium, got ${tablet}`);
 // but a large dense panel is a fill-rate problem however many cores it reports
 if (bigTablet !== 'low') fail('detectQuality', `a 2x 1024x1366 tablet should drop to low, got ${bigTablet}`);
-if (desktop !== 'high') fail('detectQuality', `a strong desktop should get high, got ${desktop}`);
-if (retinaDesktop !== 'medium') fail('detectQuality', `a 5K desktop should step down, got ${retinaDesktop}`);
-if (weakDesktop === 'high') fail('detectQuality', 'a 2-core desktop should not get high');
+for (const [label,tier] of Object.entries({desktop,retinaDesktop,weakDesktop})) {
+  if (tier !== 'ultra') fail('detectQuality', label+' should default to ultra, got '+tier);
+}
+if (probe(true, 4, 5, 820, 1180, 2) !== 'low') fail('detectQuality','lower-core tablet should default to low');
 if (!failures) {
   console.log(`PASS  auto-detect: phone=${phone} tablet=${tablet} bigTablet=${bigTablet} ` +
     `desktop=${desktop} retina=${retinaDesktop} weak=${weakDesktop}`);

@@ -87,11 +87,18 @@ for (const m of MAPS) {
   }
   if (maxStep / minStep > 1.5) problems.push(`uneven sampling ${minStep.toFixed(2)}..${maxStep.toFixed(2)}m`);
 
-  // 5. normals must point inward (world.js relies on this to place props off-road):
-  // moving along the normal should move TOWARD the centre, so p·n must be negative.
-  const mid = Math.floor(n / 2);
-  const nrm = normals[mid], p = points[mid];
-  if (p.x * nrm.nx + p.z * nrm.nz > 0) problems.push('normals point outward (scenery would be placed on the road)');
+  // 5. Concave switchbacks can face away from the origin. Check winding
+  // and the inward side of *every* tangent instead of sampling the midpoint.
+  const area2 = points.reduce((sum,p,i) => {
+    const q = points[(i+1)%n];
+    return sum + p.x*q.z - q.x*p.z;
+  }, 0);
+  if (area2 <= 0) problems.push('reversed circuit winding');
+  if (normals.some(({nx,nz},i) => {
+    const a = points[(i+n-1)%n], b = points[(i+1)%n];
+    const dx = b.x-a.x, dz = b.z-a.z;
+    return !(dx*nz - dz*nx > .999 * Math.hypot(dx,dz));
+  })) problems.push('invalid inward normal');
 
   // 6. elevation: gentle ramps, flat start (cars spawn at y = 0)
   let maxGrade = 0, maxH = 0;

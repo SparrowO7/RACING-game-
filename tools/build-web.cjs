@@ -18,8 +18,12 @@ const INCLUDE = [
   'style.css',
   'js',
   'vendor',
+  'assets/sky-day.webp',
+  'assets/sky-dusk.webp',
+  'assets/sky-night.webp',
   ['assets/icon.png', 'icon.png'],       // used as the favicon
-  // Blender hero bodies loaded by js/hero-body.js (High/Ultra quality)
+  // Local drivers and close rivals use these shells.
+  'assets/car_kestrel.glb',
   'assets/car_body.glb',
   'assets/car_body_lod.glb',
   'assets/car_vector.glb',

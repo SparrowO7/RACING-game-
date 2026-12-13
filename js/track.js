@@ -13,7 +13,7 @@
 import * as THREE from 'three';
 import { controlPoints, splineLoop, loopNormals, loopBounds, elevationProfile } from './trackgeom.js';
 import { registerGlow, applyGlow } from './timeofday.js';
-import { asphaltTexture, puddleTexture, dressRoad, signTexture } from './road-design.js';
+import { asphaltTexture, roadSurface, ROAD_REPEAT, puddleTexture, dressRoad, signTexture } from './road-design.js';
 import { branchPath, nearestOnBranch, shortcutIndices } from './shortcut-geom.js';
 
 const SHORTCUT_COLOR = 0xffb020;
@@ -40,9 +40,64 @@ function glowTexture() {
 }
 const GLOW_TEX = glowTexture();
 
+// Match the actual ribbon edges instead of dropping an entire six-metre
+// barrier segment when just one end is inside the other road.
+function ribbonEdges(points, normals, half, closed) {
+  const edges = [];
+  const sides = [half,-half].map(d => points.map((p,i) =>
+    ({x:p.x+d*normals[i].nx, z:p.z+d*normals[i].nz})));
+  for (const side of sides) {
+    for (let i=1;i<side.length;i++) edges.push([side[i-1],side[i]]);
+    if (closed) edges.push([side.at(-1),side[0]]);
+  }
+  if (!closed) for (const i of [0,points.length-1]) edges.push([sides[0][i],sides[1][i]]);
+  return edges;
+}
+
+function clipRails(wall, rail, indices, closed, masks) {
+  const count=wall.length/6;
+  for (let i=0;i<count-(closed?0:1);i++) {
+    const j=(i+1)%count, a=i*6, b=j*6;
+    const x=wall[a], z=wall[a+2], dx=wall[b]-x, dz=wall[b+2]-z;
+    const cuts=[0,1];
+    for (const edges of masks) for (const [p,q] of edges) {
+      const ux=q.x-p.x, uz=q.z-p.z, det=dx*uz-dz*ux;
+      if (Math.abs(det)<1e-9) continue;
+      const t=((p.x-x)*uz-(p.z-z)*ux)/det;
+      const u=((p.x-x)*dz-(p.z-z)*dx)/det;
+      if (t>0 && t<1 && u>=0 && u<=1) cuts.push(t);
+    }
+    cuts.sort((u,v)=>u-v);
+    const vertex=t=>{
+      if (t===0) return i*2;
+      if (t===1) return j*2;
+      const id=wall.length/3;
+      for (const data of [wall,rail]) for(let k=0;k<6;k++)
+        data.push(data[a+k]+t*(data[b+k]-data[a+k]));
+      return id;
+    };
+    for(let k=1;k<cuts.length;k++) {
+      const lo=cuts[k-1], hi=cuts[k], mid=(lo+hi)/2;
+      if (hi-lo<1e-6) continue;
+      const mx=x+dx*mid, mz=z+dz*mid;
+      const hidden=masks.some(edges=>{
+        let inside=false;
+        for(const [p,q] of edges) {
+          if ((p.z>mz)!==(q.z>mz) && mx<p.x+(mz-p.z)*(q.x-p.x)/(q.z-p.z)) inside=!inside;
+        }
+        return inside;
+      });
+      if (hidden) continue;
+      const v=vertex(lo), w=vertex(hi);
+      indices.push(v,v+1,w,v+1,w+1,w);
+    }
+  }
+}
+
 export class Track {
   constructor(config = {}) {
     this.name = config.name || 'Street Circuit';
+    this.drift = !!config.drift;
     this.accent = config.accent ?? RAIL_INNER;
     this.width = config.width ?? 24;
     this.lampStep = config.lampStep ?? 11;   // from the quality preset
@@ -112,7 +167,7 @@ export class Track {
         if (d < bd) { bd = d; best = i; }
       }
       // if the local window clearly lost the car, fall back to a full scan
-      if (bd < (this.width * 3) ** 2) { if (car) this._lastIdx.set(car, best); return best; }
+      if (bd < (this.width * 3) ** 2 && Math.min(Math.abs(best-hint), n-Math.abs(best-hint)) < span) { if (car) this._lastIdx.set(car, best); return best; }
     }
     bd = Infinity;
     for (let i = 0; i < n; i++) {
@@ -306,24 +361,8 @@ export class Track {
   }
 
   _ribbon() {
-    const wp = this.waypoints, n = wp.length, half = this.width / 2, pos = [], uvs = [];
-    for (let i = 0; i <= n; i++) {
-      const p = wp[i % n], nrm = this._normals[i % n];
-      const y = this.heights[i % n] + 0.03;
-      pos.push(p.x + nrm.nx * half, y, p.z + nrm.nz * half);
-      pos.push(p.x - nrm.nx * half, y, p.z - nrm.nz * half);
-      uvs.push(0, i / n * this.length / 10, this.width / 10, i / n * this.length / 10);
-    }
-    const idx = [];
-    for (let i = 0; i < n; i++) {
-      const a0 = i * 2, b0 = i * 2 + 1, a1 = (i + 1) * 2, b1 = (i + 1) * 2 + 1;
-      idx.push(a0, b0, a1, b0, b1, a1);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    geo.setIndex(idx); geo.computeVertexNormals();
-    const mesh = new THREE.Mesh(geo, this._roadMat = new THREE.MeshStandardMaterial({ color: 0xb2bac5, map: asphaltTexture(), roughness: 0.82, metalness: 0.08, side: THREE.DoubleSide }));
+    const geo = roadSurface(this);
+    const mesh = new THREE.Mesh(geo, this._roadMat = new THREE.MeshStandardMaterial({ color: 0xb2bac5, map: asphaltTexture(), vertexColors: true, roughness: 0.82, metalness: 0.08, side: THREE.DoubleSide }));
     mesh.receiveShadow = true;
     this.group.add(mesh);
   }
@@ -335,14 +374,17 @@ export class Track {
     this._roadMats = [this._roadMat];
     if (!this.branches.length) return;
     const mat = this._roadMat.clone();
-    mat.polygonOffset = true; mat.polygonOffsetFactor = 1; mat.polygonOffsetUnits = 1;
+    mat.vertexColors = false; // shortcuts use the base asphalt without corner wear
+    // Both ribbons have physical clearance. A slope-dependent depth bias
+    // could push the shortcut below the ground at grazing camera angles.
+    mat.polygonOffset = false;
     this._roadMats.push(mat);
     const half = this.width / 2, H = 1.05;
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x0f1320, roughness: 0.7, metalness: 0.2, side: THREE.DoubleSide });
     const railMat = new THREE.MeshBasicMaterial({ color: SHORTCUT_COLOR, side: THREE.DoubleSide });
     registerGlow(this._glows, railMat, { dimColor: true, floor: 0.45 });
-    const dashMat = new THREE.MeshStandardMaterial({ color: 0xd5cb9f, roughness: 0.9 });
-    const flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+    const dashMat = new THREE.MeshStandardMaterial({ color: 0xf1d68a, roughness: 0.65, emissive: 0x171307 });
+    const pitch = new THREE.Quaternion(), right = new THREE.Vector3(1,0,0);
     const up = new THREE.Vector3(0, 1, 0);
     for (const br of this.branches) {
       const P = br.points, N = br.normals, Hh = br.heights, len = P.length;
@@ -350,10 +392,10 @@ export class Track {
       const pos = [], uvs = [], idx = [];
       let v = 0;
       for (let i = 0; i < len; i++) {
-        if (i) v += Math.hypot(P[i].x - P[i - 1].x, P[i].z - P[i - 1].z) / 10;
-        const y = Hh[i] + 0.015;
+        if (i) v += Math.hypot(P[i].x - P[i - 1].x, P[i].z - P[i - 1].z) / ROAD_REPEAT;
+        const y = Hh[i] + 0.022;
         pos.push(P[i].x + N[i].nx * half, y, P[i].z + N[i].nz * half, P[i].x - N[i].nx * half, y, P[i].z - N[i].nz * half);
-        uvs.push(0, v, this.width / 10, v);
+        uvs.push(0, v, 1, v);
       }
       for (let i = 0; i < len - 1; i++) { const a0 = i * 2, b0 = a0 + 1, a1 = a0 + 2, b1 = a0 + 3; idx.push(a0, b0, a1, b0, b1, a1); }
       const geo = new THREE.BufferGeometry();
@@ -368,24 +410,23 @@ export class Track {
       let dc = 0;
       for (let i = 0; i < len - 1; i += 2) {
         if (this._inMain(P[i].x, P[i].z, 1)) continue;
-        q.setFromAxisAngle(up, Math.atan2(P[i + 1].x - P[i].x, P[i + 1].z - P[i].z)).multiply(flat);
+        const dx=P[i+1].x-P[i].x, dz=P[i+1].z-P[i].z;
+        const slope=Math.atan2(Hh[i+1]-Hh[i],Math.hypot(dx,dz));
+        q.setFromAxisAngle(up,Math.atan2(dx,dz)).multiply(pitch.setFromAxisAngle(right,-Math.PI/2-slope));
         p3.set(P[i].x, Hh[i] + 0.05, P[i].z); m.compose(p3, q, one); dashes.setMatrixAt(dc++, m);
       }
       dashes.count = dc; dashes.instanceMatrix.needsUpdate = true; this.group.add(dashes);
 
-      // walls: skip any segment whose ends sit on the main road
+      const mainEdges=ribbonEdges(this.waypoints,this._normals,half,true);
       for (const s of [1, -1]) {
-        const wallPos = [], railPos = [], wIdx = [], inMain = [];
+        const wallPos = [], railPos = [], wIdx = [];
         for (let i = 0; i < len; i++) {
           const ex = P[i].x + N[i].nx * half * s, ez = P[i].z + N[i].nz * half * s, top = Hh[i] + H;
           wallPos.push(ex, 0, ez, ex, top, ez);
           railPos.push(ex, top, ez, ex, top + 0.065, ez);
-          inMain.push(this._inMain(ex, ez, -0.3));
+
         }
-        for (let i = 0; i < len - 1; i++) {
-          if (inMain[i] || inMain[i + 1]) continue;
-          const a0 = i * 2, b0 = a0 + 1, a1 = a0 + 2, b1 = a0 + 3; wIdx.push(a0, b0, a1, b0, b1, a1);
-        }
+        clipRails(wallPos,railPos,wIdx,false,[mainEdges]);
         if (!wIdx.length) continue;
         const wg = new THREE.BufferGeometry();
         wg.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3));
@@ -401,7 +442,9 @@ export class Track {
       let si = 1;
       while (si < len - 2 && this._inMain(P[si].x, P[si].z, 2)) si++;
       si = Math.min(si + 1, len - 2);
-      this._overhead(P[si], P[si + 1], Hh[si], 'SHORTCUT', 'RISKY  •  NARROW  •  FAST', SHORTCUT_COLOR);
+      // Keep both sign supports clear of the adjacent racing line.
+      while (si < len-2 && this._inMain(P[si].x,P[si].z,half+1.5)) si++;
+      if (si < len-2) this._overhead(P[si], P[si + 1], Hh[si], 'SHORTCUT', 'RISKY  •  NARROW  •  FAST', SHORTCUT_COLOR);
 
       // checkpoint gate on the branch, matching the main-road middle gate
       const g = Math.floor(this.waypoints.length * 0.5);
@@ -448,16 +491,18 @@ export class Track {
 
   _dashes() {
     const wp = this.waypoints, n = wp.length;
-    const mat = new THREE.MeshStandardMaterial({ color: 0xd5cb9f, roughness: 0.9 });
+    const mat = new THREE.MeshStandardMaterial({ color: 0xf1d68a, roughness: 0.65, emissive: 0x171307 });
     const inst = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.35, 3), mat, n);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
-    const flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+    const pitch = new THREE.Quaternion(), right = new THREE.Vector3(1,0,0);
     const pos = new THREE.Vector3(), scl = new THREE.Vector3(1, 1, 1);
     let c = 0;
     for (let i = 0; i < n; i += 2) {
       const p = wp[i], next = wp[(i + 1) % n];
-      q.setFromAxisAngle(up, Math.atan2(next.x - p.x, next.z - p.z)).multiply(flat);
-      pos.set(p.x, this.heights[i] + 0.05, p.z); m.compose(pos, q, scl); inst.setMatrixAt(c++, m);
+      const j=(i+1)%n, dx=next.x-p.x, dz=next.z-p.z;
+      const slope=Math.atan2(this.heights[j]-this.heights[i],Math.hypot(dx,dz));
+      q.setFromAxisAngle(up,Math.atan2(dx,dz)).multiply(pitch.setFromAxisAngle(right,-Math.PI/2-slope));
+      pos.set(p.x+dx*.5, (this.heights[i]+this.heights[j])*.5 + 0.063, p.z+dz*.5); m.compose(pos, q, scl); inst.setMatrixAt(c++, m);
     }
     inst.count = c; inst.instanceMatrix.needsUpdate = true;
     this.group.add(inst);
@@ -471,7 +516,7 @@ export class Track {
       const a0 = this._normals[i], a1 = this._normals[(i + 1) % n];
       if (a0.nx * a1.nx + a0.nz * a1.nz < 0.9994 && !this._mouthAt(i)) corners.push(i);
     }
-    const geo = new THREE.BoxGeometry(1.0, 0.14, this.length / n * 0.96);
+    const geo = new THREE.BoxGeometry(1.0, 0.14, 1);
     const redMat = new THREE.MeshStandardMaterial({ color: 0xd21f2f, roughness: 0.6, emissive: 0x3a0608, emissiveIntensity: 0.4 });
     const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.6 });
     const cap = corners.length * 2 + 2;
@@ -482,10 +527,18 @@ export class Track {
     let ri = 0, wi = 0, c = 0;
     for (const i of corners) {
       const p = wp[i], nrm = this._normals[i];
-      q.setFromAxisAngle(up, Math.atan2(nrm.nz, -nrm.nx));
+      const j=(i+1)%n, next=wp[j], nn=this._normals[j];
       const useRed = (c % 2 === 0);
       for (const sideSign of [1, -1]) {
-        pos.set(p.x + nrm.nx * half * sideSign, this.heights[i] + 0.07, p.z + nrm.nz * half * sideSign);
+        // Fit each block to its own 3D edge segment, including the inside of hairpins.
+        const offset=half*sideSign;
+        const x=p.x+nrm.nx*offset, z=p.z+nrm.nz*offset;
+        const dx=next.x+nn.nx*offset-x, dz=next.z+nn.nz*offset-z;
+        const dy=this.heights[j]-this.heights[i];
+        if (this._inBranch(x,z,1) || this._inBranch(x+dx,z+dz,1)) continue;
+        pos.set(x+dx*.5,this.heights[i]+dy*.5+.07,z+dz*.5);
+        scl.z=Math.hypot(dx,dy,dz)*.995;
+        q.setFromEuler(new THREE.Euler(-Math.atan2(dy,Math.hypot(dx,dz)),Math.atan2(dx,dz),0,'YXZ'));
         m.compose(pos, q, scl);
         if (useRed) red.setMatrixAt(ri++, m); else white.setMatrixAt(wi++, m);
       }
@@ -509,13 +562,8 @@ export class Track {
         wallPos.push(ex, 0, ez, ex, top, ez);
         railPos.push(ex, top, ez, ex, top + 0.065, ez);
       }
-      const open = (i) => this.branches.length > 0 && this._inBranch(wallPos[i * 6], wallPos[i * 6 + 2], -0.3);
-      for (let i = 0; i < n; i++) {
-        const j = (i + 1) % n;
-        if (open(i) || open(j)) continue;   // gap where a shortcut leaves or rejoins
-        const a0 = i * 2, b0 = i * 2 + 1, a1 = j * 2, b1 = j * 2 + 1;
-        idx.push(a0, b0, a1, b0, b1, a1);
-      }
+      const masks=this.branches.map(br=>ribbonEdges(br.points,br.normals,half,false));
+      clipRails(wallPos,railPos,idx,true,masks);
       const wg = new THREE.BufferGeometry();
       wg.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3));
       wg.setIndex(idx); wg.computeVertexNormals();
@@ -623,20 +671,30 @@ export class Track {
   // asphalt into a mirror for the neon sky band, lamps and tail lights.
   setNightLevel(level, wet = false) {
     applyGlow(this._glows, level);
-    for (const m of this._roadMats || [this._roadMat]) if (m) this._wetRoad(m, level, wet);
+    const sunlit = level < 1;
+    if (!wet || !this._puddles || this._sunlitRoad !== sunlit) {
+      this._puddles?.dispose();
+      this._puddles = wet ? puddleTexture(sunlit) : null;
+      this._sunlitRoad = sunlit;
+    }
+    for (const m of this._roadMats || [this._roadMat]) if (m) {
+      if (!!m.roughnessMap !== wet) m.needsUpdate = true;
+      m.roughnessMap = this._puddles;
+      this._wetRoad(m, level, wet);
+    }
   }
 
   _wetRoad(m, level, wet) {
     if (wet) {
-      if (!m.roughnessMap) { m.roughnessMap = this._puddles || (this._puddles = puddleTexture()); m.needsUpdate = true; }
+
       // toned down: a hint of wet sheen, not a mirror
-      m.roughness = 0.95 - 0.08 * level;
+      m.roughness = 0.88 - 0.20 * level;
       m.metalness = 0.04 + 0.06 * level;
-      m.envMapIntensity = 0.55 + 0.15 * level;
+      m.envMapIntensity = 0.60 + 0.24 * level;
     } else {
-      if (m.roughnessMap) { m.roughnessMap = null; m.needsUpdate = true; if (this._puddles && !(this._roadMats || []).some((r) => r.roughnessMap)) { this._puddles.dispose(); this._puddles = null; } }
+
       // glossier asphalt after dark so lamps and the sky band reflect off it
-      m.roughness = 0.86 - 0.18 * level; m.metalness = 0.04 + 0.08 * level; m.envMapIntensity = 0.8;
+      m.roughness = 0.84 - 0.40 * level; m.metalness = 0.04 + 0.08 * level; m.envMapIntensity = 0.8;
     }
   }
 

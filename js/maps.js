@@ -1,94 +1,107 @@
-// Selectable circuits. Each centerline is authored as control points in
-// [angleDeg, radiusFactor] form, scaled by (rx, rz) and smoothed into a closed spline by
-// track.js. Angles ascend so the loop can't self-intersect; the radius factor is what
-// gives each circuit its character — hold it near 1.0 across a wide angular gap for a
-// long straight, dip it sharply for a hairpin, alternate it for esses.
-//
-// Each map also carries its own look: lap target, sky tint, accent colour, ground tint,
-// infield treatment (plaza / towers / industrial / water) and whether it gets palms.
-// `shortcuts` are optional walled branch roads (lap fractions; see shortcut-geom.js).
+// Street plans in metres [x,z,corner trim]. Round junctions before converting
+// to the polar control points expected by the track, minimap and AI.
+function layout(vertices) {
+  const points = [];
+  const at = i => vertices[(i+vertices.length)%vertices.length];
+  const mix = (a,b,t) => [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+  const distance = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1]);
+  const corners = vertices.map((v,i)=>{
+    const trim = v[2] ?? 55;
+    const offset = p => mix(v,p,Math.min(.49,trim/distance(v,p)));
+    return [offset(at(i-1)),v,offset(at(i+1))];
+  });
+  for (let i=0;i<corners.length;i++) {
+    const [a,v,b]=corners[i], next=corners[(i+1)%corners.length][0];
+    const steps=Math.ceil((distance(a,v)+distance(v,b))/7);
+    for(let j=0;j<steps;j++) {
+      const t=j/steps;
+      points.push(mix(mix(a,v,t),mix(v,b,t),t));
+    }
+    const run=Math.max(1,Math.round(distance(b,next)/7));
+    for(let j=0;j<run;j++) points.push(mix(b,next,j/run));
+  }
+  // Even control point spacing avoids overshoot where a straight joins a bend.
+  const cum=[0];
+  points.push(points[0]);
+  for(let i=1;i<points.length;i++) cum.push(cum[i-1]+distance(points[i-1],points[i]));
+  const total=cum.at(-1), count=Math.round(total/10);
+  let k=1;
+  return Array.from({length:count},(_,i)=>{
+    const d=total*i/count;
+    while(cum[k]<d) k++;
+    const [x,z]=mix(points[k-1],points[k],(d-cum[k-1])/(cum[k]-cum[k-1]));
+    return [Math.atan2(z,x)*180/Math.PI,Math.hypot(x,z)];
+  });
+}
+
+// Tangent circular arcs keep the slide predictable. Each group of esses
+// returns to the same heading with no straight between direction changes.
+function driftDocks() {
+  let x = -156, z = -142, heading = 0;
+  const shape = [];
+  function section(length, angle = 0) {
+    const steps = Math.ceil(length / 6);
+    const delta = angle / steps;
+    const stride = angle ? 2 * length / angle * Math.sin(delta / 2) : length / steps;
+    for (let i = 0; i < steps; i++) {
+      shape.push([Math.atan2(z, x) * 180 / Math.PI, Math.hypot(x, z)]);
+      x += stride * Math.cos(heading + delta / 2);
+      z += stride * Math.sin(heading + delta / 2);
+      heading += delta;
+    }
+  }
+  const arc = (radius, degrees) => section(radius * Math.abs(degrees) * Math.PI / 180, degrees * Math.PI / 180);
+  section(100);
+  for (const angle of [52, -104, 104, -104, 52]) arc(44, angle);
+  section(24);
+  arc(56, 180);
+  section(x - 38);
+  arc(37, -180);
+  section(130);
+  arc(51, 180);
+  section(68);
+  for (const angle of [63, -126, 63]) arc(53, angle);
+  section(x + 223);
+  arc(88, 90);
+  section(112);
+  arc(88, 90);
+  section(67);
+  return shape;
+}
 
 export const MAPS = [
   {
-    name: 'Dockside Circuit', district: 'harbor',
-    // walled shortcut across the infield — cuts from 0.312 to 0.612 of the lap (spans the half-lap gate)
-    shortcuts: [{ from: 0.312, to: 0.612, k: 0.5 }],
-    rx: 200, rz: 135, width: 24, laps: 3,
-    sky: 0x141d3e, accent: 0x22e3ff, ground: 0x12162c, infield: 'plaza', palms: false,
-    // flyover over the hairpin approach: climb on the straight, drop through the esses
-    elev: [[0, 0], [0.12, 0], [0.24, 4], [0.36, 4], [0.48, 0], [1, 0]],
-    // long right-hand straight, hairpin at turn 3, esses on the back section
-    shape: [
-      [0, 1.00], [22, 1.00], [45, 0.96],
-      [70, 0.74], [86, 0.66],
-      [104, 0.76], [128, 0.94],
-      [152, 1.00], [178, 1.00],
-      [205, 0.88], [232, 0.80],
-      [258, 0.92], [285, 1.00],
-      [312, 0.92], [338, 0.98],
-    ],
+    name:'Voltage Park', district:'downtown', rx:1, rz:1, width:24, laps:3,
+    sky:0x120e30, accent:0xff2d78, ground:0x14102a, infield:'towers', palms:false,
+    elev:[[0,0],[.11,0],[.2,5],[.26,5],[.36,0],[1,0]],
+    shortcuts:[{from:.39,to:.59,k:.75}],
+    // East boulevard, staggered plaza, west block and diagonal return.
+    shape:layout([[194,-35,0],[194,151],[55,151],[55,42],[-66,42],
+      [-138,118],[-228,118],[-228,-142],[-82,-142],[12,-66],
+      [97,-147],[194,-147]]),
   },
   {
-    name: 'Waterfront Sweep', district: 'marina',
-    // walled shortcut across the infield — cuts from 0.355 to 0.613 of the lap (spans the half-lap gate)
-    shortcuts: [{ from: 0.355, to: 0.613, k: 0.5 }],
-    rx: 215, rz: 150, width: 26, laps: 3,
-    sky: 0x08202e, accent: 0x2ff0d0, ground: 0x0a1b24, infield: 'water', palms: true,
-    // continuous alternating sweepers — flowing, high average speed
-    shape: [
-      [0, 0.95], [30, 1.00], [60, 0.88], [88, 0.98],
-      [118, 0.86], [146, 1.00], [174, 0.90],
-      [204, 1.00], [232, 0.86], [262, 0.98],
-      [292, 0.88], [322, 1.00], [350, 0.92],
-    ],
+    name:'Sapphire Quay', district:'marina', rx:1, rz:1, width:25, laps:3,
+    sky:0x08202e, accent:0x26eed6, ground:0x0a1b24, infield:'water', palms:true,
+    elev:[[0,0],[.69,0],[.78,4],[.84,4],[.94,0],[1,0]],
+    shortcuts:[{from:.27,to:.66,k:.65}],
+    // Port straight, yacht basin, a narrowing peninsula and the seawall.
+    shape:layout([[102,133,0],[-238,133],[-238,18],[-60,18],
+      [28,-134],[237,-134],[237,-28],[144,-28,90],[224,133,90]]),
   },
   {
-    name: 'Canyon Run', district: 'canyon',
-    // walled shortcut across the infield — cuts from 0.359 to 0.683 of the lap (spans the half-lap gate)
-    shortcuts: [{ from: 0.359, to: 0.683, k: 0.5 }],
-    rx: 162, rz: 120, width: 22, laps: 4,
-    sky: 0x1c1026, accent: 0xffb347, ground: 0x1a1118, infield: 'industrial', palms: false,
-    // canyon climb: a long ramp up to a ridge section and back down
-    elev: [[0, 0], [0.2, 0], [0.35, 4.5], [0.5, 4.5], [0.65, 0], [1, 0]],
-    // tight and relentless: a corner every few seconds. Radius swings are kept modest and
-    // spread over wider angles — a sharper zigzag produced ~9 m hairpins, tighter than the
-    // car can carry any speed through (tools/check-tracks.mjs rejects those).
-    shape: [
-      [0, 0.96], [26, 0.80], [52, 0.98], [80, 0.82],
-      [108, 0.96], [136, 0.80], [164, 0.98],
-      [192, 0.82], [220, 0.96], [248, 0.80],
-      [276, 0.98], [304, 0.82], [332, 0.95],
-    ],
+    name:'Razor Pass', district:'canyon', rx:1, rz:1, width:23, laps:3,
+    sky:0x1c1026, accent:0xffac36, ground:0x1a1118, infield:'industrial', palms:false,
+    elev:[[0,0],[.1,0],[.25,6],[.38,9],[.68,9],[.8,3],[.9,0],[1,0]],
+    shortcuts:[{from:.41,to:.65,k:1.05}],
+    // Ridge climb, switchbacks, then a descent through the saddle.
+    shape:layout([[12,147,0],[-219,147],[-219,38],[-75,38],[-75,-73],
+      [-190,-73],[-190,-182],[31,-182],[110,-81],[237,-130],
+      [237,25],[121,25],[121,147]]),
   },
   {
-    name: 'Grand Circuit', district: 'downtown',
-    // walled shortcut across the infield — cuts from 0.352 to 0.584 of the lap (spans the half-lap gate)
-    shortcuts: [{ from: 0.352, to: 0.584, k: 0.5 }],
-    rx: 255, rz: 175, width: 26, laps: 2,
-    sky: 0x120e30, accent: 0xff2d95, ground: 0x14102a, infield: 'towers', palms: false,
-    // elevated expressway on the back straight
-    elev: [[0, 0], [0.4, 0], [0.5, 5], [0.68, 5], [0.8, 0], [1, 0]],
-    // the long one: three big straights joined by fast loaded corners
-    shape: [
-      [0, 1.00], [25, 1.00], [50, 1.00], [72, 0.86],
-      [96, 0.82], [120, 0.94], [146, 1.00], [172, 1.00],
-      [198, 0.88], [224, 0.84], [248, 0.94], [272, 1.00],
-      [298, 1.00], [324, 0.90], [350, 0.96],
-    ],
-  },
-  {
-    name: 'Airport Chicane', district: 'airport',
-    // walled shortcut across the infield — cuts from 0.364 to 0.615 of the lap (spans the half-lap gate)
-    shortcuts: [{ from: 0.364, to: 0.615, k: 0.5 }],
-    rx: 230, rz: 125, width: 28, laps: 3,
-    sky: 0x101830, accent: 0x8aff6b, ground: 0x101528, infield: 'plaza', palms: false,
-    // two runway-length straights, each ended by a hard chicane — top-gear and NOS track
-    shape: [
-      [0, 1.00], [18, 1.00], [36, 1.00], [54, 1.00],
-      [76, 0.84], [94, 0.90], [112, 0.78],
-      [134, 0.92], [158, 1.00], [182, 1.00], [206, 1.00],
-      [230, 0.86], [252, 0.92], [274, 0.80],
-      [298, 0.94], [322, 1.00], [346, 1.00],
-    ],
+    name:'Drift Docks', district:'harbor', rx:1, rz:1, width:26, laps:2,
+    sky:0x171237, accent:0xb5ff39, ground:0x141622, infield:'industrial', palms:false,
+    drift:true, shape:driftDocks(),
   },
 ];

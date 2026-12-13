@@ -100,6 +100,54 @@ export function placeLampLights(car, root) {
     new THREE.Vector3(W * 0.36, 0.8, front ? L / 2 : -L / 2 + 0.1));
   setPositions(car._headHalo, haloPositions(head || fallback(true), true));
   setPositions(car._tailHalo, haloPositions(tail || fallback(false), false));
+  // Kestrel's high stop lamp is part of the brake batch, not a main lens.
+  if (car.spec.id==='drifter') {
+    const fitted = root===car._hero && !!car._heroGear;
+    if (fitted) {
+      setPositions(car._headHalo,[-.59,.586,2.346,.59,.586,2.346]);
+      setPositions(car._tailHalo,[-.625,.765,-2.38,.625,.765,-2.38]);
+    }
+    car.headHaloMat.size=fitted ? .56 : 1.15;
+    car.tailHaloMat.size=car._tailHaloSize=fitted ? .52 : .95;
+  }
+  if (car.spec.id==='apex') {
+    const fitted = root===car._hero && !!car._heroGear;
+    if (fitted) {
+      setPositions(car._headHalo,[-.704,.373,2.451,.704,.373,2.451]);
+      setPositions(car._tailHalo,[-.735,.73,-2.43,.735,.73,-2.43]);
+    }
+    car.headHaloMat.size=fitted ? .59 : 1.15;
+    car.tailHaloMat.size=car._tailHaloSize=fitted ? .58 : .95;
+  }
+  if (car.spec.id==='torrent') {
+    const fitted = root===car._hero && !!car._heroGear;
+    if (fitted) {
+      setPositions(car._headHalo,[-.65,.612,2.584,.65,.612,2.584]);
+      setPositions(car._tailHalo,[-.604,.731,-2.564,.604,.731,-2.564]);
+    }
+    car.headHaloMat.size=fitted ? .68 : 1.15;
+    car.tailHaloMat.size=car._tailHaloSize=fitted ? .62 : .95;
+  }
+  if (car.spec.id==='vector') {
+    const gt=root===car._hero && !!car._heroGear;
+    if(gt) {
+      setPositions(car._headHalo,[-.654,.335,2.408,.654,.335,2.408]);
+      setPositions(car._tailHalo,[-.708,.751,-2.399,.708,.751,-2.399]);
+    }
+    car.headHaloMat.size=gt ? .58 : 1.15;
+    car.tailHaloMat.size=car._tailHaloSize=gt ? .61 : .95;
+  }
+  if (car.spec.id === 'kestrel' && root === car._hero) {
+    setPositions(car._headHalo, [-.665,.443,2.388,.665,.443,2.388]);
+    setPositions(car._tailHalo, [-.646,.712,-2.391,.646,.712,-2.391]);
+    car.headHaloMat.size = .55;
+    car.tailHaloMat.size = car._tailHaloSize = .56;
+  } else if (car.spec.id === 'kestrel') {
+    setPositions(car._headHalo, [-.575,.681,1.825,.575,.681,1.825]);
+    setPositions(car._tailHalo, [-.575,.966,-1.825,.575,.966,-1.825]);
+    car.headHaloMat.size = .59;
+    car.tailHaloMat.size = car._tailHaloSize = .53;
+  }
   const nose = (head || fallback(true)).max.z;
   car._beam.position.set(0, 0.06, nose + 6.2);
 }

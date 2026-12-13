@@ -2,21 +2,42 @@ import * as THREE from 'three';
 import { Car } from './car.js';
 import { carById } from './cars.js';
 
-// One context for the garage, only rendering while visible. Selection uses the
-// same Car builder as racing; previews never load the optional Ultra GLB.
+import { setHeroBody } from './hero-body.js';
+
+// Small reflection studio, created only when the garage is first shown.
+function studio() {
+  const canvas=document.createElement('canvas');
+  canvas.width=512; canvas.height=256;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='#172442'; ctx.fillRect(0,0,512,256);
+  ctx.fillStyle='#040712'; ctx.fillRect(0,135,512,121);
+  for(let i=0;i<4;i++) {
+    ctx.fillStyle=i%2?'#a4eaff':'#fff6ea';
+    ctx.fillRect(128*i+8,36,100,32);
+    ctx.fillRect(128*i+24,85,12,58);
+    ctx.fillRect(128*i+39,85,3,58);
+  }
+  const t=new THREE.CanvasTexture(canvas);
+  t.mapping=THREE.EquirectangularReflectionMapping;
+  t.colorSpace=THREE.SRGBColorSpace;
+  return t;
+}
+
 export class GaragePreview {
   constructor(host, menu) {
     this.host=host; this.menu=menu; this.last=0; this.running=false;
     this.renderer=new THREE.WebGLRenderer({alpha:true,antialias:true});
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.5));
+    this.renderer.setPixelRatio(Math.min(Math.max(window.devicePixelRatio,1.5),2));
     this.renderer.outputColorSpace=THREE.SRGBColorSpace;
     this.renderer.domElement.setAttribute('aria-hidden','true');
     host.prepend(this.renderer.domElement);
     this.scene=new THREE.Scene();
-    this.scene.add(new THREE.HemisphereLight(0xccefff,0x51506a,3));
-    const key=new THREE.DirectionalLight(0xffffff,4); key.position.set(3,7,4); this.scene.add(key);
+    this.scene.add(new THREE.HemisphereLight(0xccefff,0x51506a,1.55));
+    const key=new THREE.DirectionalLight(0xffffff,2.2); key.position.set(3,7,4); this.scene.add(key);
     this.camera=new THREE.PerspectiveCamera(34,1,.1,30);
-    this.camera.position.set(4.5,2.7,5.5); this.camera.lookAt(0,.8,0);
+    const rim=new THREE.DirectionalLight(0x73daff,3.1);
+    rim.position.set(-4,3,-4); this.scene.add(rim);
+    this.host.querySelector('span')?.remove();
     this.reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
     this.tick=this.tick.bind(this);
     this.observer=new IntersectionObserver(entries=>{
@@ -30,7 +51,9 @@ export class GaragePreview {
     this.selection=key;
     if(this.car){this.scene.remove(this.car.group);this.car.dispose();}
     this.car=new Car({spec:carById(id),style}); this.scene.add(this.car.group);
-    this.car.group.rotation.y=-.4;
+    this.car.group.rotation.y=-.28;
+    this.car.isPlayer=true;
+    this.pendingBody=true;
     this.host.setAttribute('aria-label',`${carById(id).name} rotating preview`);
   }
   tick(now) {
@@ -40,12 +63,22 @@ export class GaragePreview {
     const dt=Math.min((now-this.last)/1000,.05); this.last=now;
     const width=this.host.clientWidth,height=this.host.clientHeight;
     if(!width||!height||!this.car) return;
+    if(this.pendingBody) {
+      this.scene.environment ??= studio();
+      setHeroBody(this.car,true);
+      this.pendingBody=false;
+    }
     if(width!==this.width||height!==this.height){
       this.width=width;this.height=height;this.renderer.setSize(width,height,false);
-      this.camera.aspect=width/height;this.camera.updateProjectionMatrix();
+      this.camera.aspect=width/height;
+      const distance=Math.max(5.85,10.6/this.camera.aspect);
+      this.camera.position.set(.65,.285,.76).setLength(distance);
+      this.camera.position.y+=.69;
+      this.camera.lookAt(0,.69,0);
+      this.camera.updateProjectionMatrix();
     }
-    if(!this.reduced.matches)this.car.group.rotation.y+=dt*.35;
+    if(!this.reduced.matches)this.car.group.rotation.y+=dt*.22;
     this.renderer.render(this.scene,this.camera);
   }
-  dispose(){cancelAnimationFrame(this.frame);this.observer.disconnect();this.car?.dispose();this.renderer.dispose();this.renderer.domElement.remove();}
+  dispose(){cancelAnimationFrame(this.frame);this.observer.disconnect();this.car?.dispose();this.scene.environment?.dispose();this.renderer.dispose();this.renderer.domElement.remove();}
 }

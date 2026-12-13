@@ -14,7 +14,7 @@ export function buildCarModel(car) {
     const m = own(new THREE.MeshStandardMaterial({ color, roughness: .38, metalness: .4, ...extra }));
     m.name = name; return m;
   };
-  const paint = car.paintMat = material('coachwork', s.paint ?? car.spec.paint);
+  const paint = car.paintMat = material('coachwork', s.paint ?? car.spec.paint, { roughness: .235, metalness: .54, envMapIntensity: 1.35 });
   const glass = material('smoked glass', 0x142c46, { roughness: .16, metalness: .7 });
   const dark = material('carbon trim', 0x111724, { roughness: .85 });
   const accent = car.accentMat = material('neon trim', s.accent ?? car.spec.accent, {

@@ -17,19 +17,52 @@ const _DUMMY = new THREE.Object3D();
 const BOX = new THREE.BoxGeometry(1, 1, 1);
 
 // ---------- shared textures (built once) ----------
-function windowTexture(litHex) {
-  const c = document.createElement('canvas'); c.width = 64; c.height = 128;
-  const g = c.getContext('2d');
-  g.fillStyle = '#06080f'; g.fillRect(0, 0, 64, 128);
-  const cols = 5, rows = 14, mw = 7, mh = 5;
-  const gx = (64 - cols * mw) / (cols + 1), gy = (128 - rows * mh) / (rows + 1);
-  for (let r = 0; r < rows; r++) for (let col = 0; col < cols; col++) {
-    g.fillStyle = Math.random() < 0.5 ? litHex : '#0a0e1c';
-    g.fillRect(gx + col * (mw + gx), gy + r * (mh + gy), mw, mh);
+// Repeating bays, 8 across by 16 floors. Separate glass and interior
+// masks keep the architecture readable in daylight with the lights off.
+function facade(style, tint, lamp) {
+  const surfaces = [0, 1].map(() => {
+    const c = document.createElement('canvas'); c.width = 128; c.height = 256;
+    return c;
+  });
+  const [glass, light] = surfaces.map(c => c.getContext('2d'));
+  const rect = (ctx, color, ...box) => { ctx.fillStyle = color; ctx.fillRect(...box); };
+  rect(glass, '#283445', 0, 0, 128, 256);
+  rect(light, '#000000', 0, 0, 128, 256);
+  let seed = 733 + style;
+  const rand = () => ((seed = (1664525 * seed + 1013904223) >>> 0) / 4294967296);
+  for (let y = 0; y < 256; y += 16) {
+    const occupied = rand() > .24;
+    const sill = style === 1 ? 5 : 2;
+    for (let x = 0; x < 128; x += 16) {
+      const rib = style === 2 && x % 32 === 0 ? 4 : 1;
+      const w = 16 - rib;
+      rect(glass, tint, x + rib, y + 1, w, 15 - sill);
+      glass.globalAlpha = .06 + rand() * .24;
+      rect(glass, '#c7ecff', x + rib, y + 2, w, 5 + rand() * 6);
+      glass.globalAlpha = 1;
+      rect(glass, '#a6b8c2', x, y, rib, 16);
+      if (occupied && rand() > .35) {
+        light.globalAlpha = .45 + rand() * .55;
+        rect(light, lamp, x + rib, y + 2, w, 2);
+        light.globalAlpha *= .76;
+        rect(light, lamp, x + rib, y + 4, w, 3 + rand() * (9 - sill));
+        light.globalAlpha = 1;
+        rect(light, '#050910', x + 9, y, 1, 16);
+      }
+    }
+    rect(glass, style === 1 ? '#d7d5c6' : '#546475', 0, y + 16 - sill, 128, sill);
+    if (style === 1) rect(glass, '#687784', 0, y + 12, 128, 2);
   }
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1.5, 3);
-  return t;
+  const [map, emissiveMap] = surfaces.map(canvas => {
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  });
+  return new THREE.MeshStandardMaterial({ map, emissiveMap, emissive: 0xffffff,
+    emissiveIntensity: 1.35, roughness: .36, metalness: .28 });
 }
+
 function discTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 64;
   const g = c.getContext('2d'), grad = g.createRadialGradient(32, 32, 1, 32, 32, 32);
@@ -61,9 +94,9 @@ function billboardTexture(text, accentHex) {
 }
 
 const WINDOW_MATS = [
-  new THREE.MeshStandardMaterial({ color: 0x1a2040, roughness: 0.85, emissive: 0xffffff, emissiveMap: windowTexture('#bfeeff'), emissiveIntensity: 0.9 }),
-  new THREE.MeshStandardMaterial({ color: 0x241a33, roughness: 0.85, emissive: 0xffffff, emissiveMap: windowTexture('#ffd9a0'), emissiveIntensity: 0.9 }),
-  new THREE.MeshStandardMaterial({ color: 0x1f1830, roughness: 0.85, emissive: 0xffffff, emissiveMap: windowTexture('#ff9ad1'), emissiveIntensity: 0.85 }),
+  facade(0, '#306588', '#bfeeff'),
+  facade(1, '#385668', '#ffda98'),
+  facade(2, '#494a68', '#ffcfbf'),
 ];
 const NEON_MATS = [
   new THREE.MeshStandardMaterial({ color: 0xff2d95, emissive: 0xff2d95, emissiveIntensity: 1.5 }),
@@ -121,20 +154,23 @@ export class World {
 
     this.groundMat = new THREE.MeshStandardMaterial({ color: 0x12162c, roughness: 1, map: this._groundTex });
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), this.groundMat);
+    // Let the track and cars populate depth before shading large background surfaces.
+    ground.renderOrder = 90;
     ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 
     this._sky();
   }
 
   _sky() {
-    // The sky is a canvas gradient on the inside of a dome. applyTime() repaints that one
-    // canvas in place, which is why the texture is kept rather than recreated.
     this._skyCanvas = skyTextureFor(timeById(DEFAULT_TIME));
     this._skyTex = new THREE.CanvasTexture(this._skyCanvas);
     const dome = new THREE.Mesh(new THREE.SphereGeometry(2200, 32, 16),
       new THREE.MeshBasicMaterial({ map: this._skyTex, side: THREE.BackSide, fog: false, depthWrite: false }));
-    dome.renderOrder = -1; this.scene.add(dome);
+    dome.renderOrder = 100; this.scene.add(dome);
     this.dome = dome;
+    dome.frustumCulled = false;
+    // Center independently for each split-screen camera, avoiding sky parallax.
+    dome.onBeforeRender = (_, scene, camera) => dome.matrixWorld.copyPosition(camera.matrixWorld);
 
     const N = MAX_STARS, pos = new Float32Array(N * 3);
     for (let i = 0; i < N; i++) {
@@ -158,6 +194,36 @@ export class World {
     this.sunDisc.scale.set(150, 150, 1); this.scene.add(this.sunDisc);
   }
 
+  // A single baked panorama replaces the gradient. Keep the small canvas for
+  // reflections and as a fallback while a new time of day loads.
+  _loadSky(id) {
+    if (typeof Image === 'undefined' || this._skyId === id) return;
+    this._skyId = id;
+    const material = this.dome.material;
+    if (material.map !== this._skyTex) material.map.dispose();
+    material.map = this._skyTex;
+    const image = new Image();
+    image.decoding = 'async';
+    this._pendingSky = image;
+    image.onload = () => {
+      if (this._pendingSky !== image) return;
+      this._pendingSky = null;
+      const map = new THREE.Texture(image);
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.wrapS = THREE.RepeatWrapping;
+      // The bake spans -6 to +90 degrees. Clamp below the horizon.
+      map.repeat.y = 180 / 96;
+      map.offset.y = 1 - map.repeat.y;
+      map.needsUpdate = true;
+      material.map = map;
+      this.sunDisc.visible = false;
+    };
+    image.onerror = () => {
+      if (this._pendingSky === image) this._pendingSky = this._skyId = null;
+    };
+    image.src = new URL('../assets/sky-' + id + '.webp', import.meta.url).href;
+  }
+
   // Switch time of day. `theme` is the current map, so the ground can keep part of its
   // identity tint while still reading as daylight.
   applyTime(preset, theme = {}, renderer = null, ultra = false) {
@@ -170,9 +236,13 @@ export class World {
     ctx.clearRect(0, 0, this._skyCanvas.width, this._skyCanvas.height);
     ctx.drawImage(fresh, 0, 0);
     this._skyTex.needsUpdate = true;
+    this._loadSky(preset.id);
+    // Frame the sunset off-centre on the starting straight.
+    const yaw = preset.id === 'dusk' && theme.district !== 'downtown' ? -56 * Math.PI / 180 : 0;
+    this.dome.rotation.y = yaw;
 
     this.scene.fog.color.setHex(preset.fog.color);
-    this.scene.fog.near = preset.fog.near;
+    this.scene.fog.near = preset.fog.near * .48;
     this.scene.fog.far = preset.fog.far * this.q.fogScale;
     this.scene.background.setHex(preset.fog.color);
 
@@ -182,7 +252,7 @@ export class World {
 
     this.sun.color.setHex(preset.key.color);
     this.sun.intensity = preset.key.intensity;
-    this.sun.position.set(...preset.key.pos);
+    this.sun.position.set(...preset.key.pos).applyEuler(this.dome.rotation);
 
     this.fill.color.setHex(preset.fill.color);
     this.fill.intensity = preset.fill.intensity;
@@ -196,11 +266,18 @@ export class World {
       const c = document.createElement('canvas'); c.width = 512; c.height = 256;
       const g = c.getContext('2d'); g.drawImage(this._skyCanvas, 0, 0, 512, 256);
       const band = g.createLinearGradient(0, 75, 0, 165);
-      band.addColorStop(0, '#e5f3ff00'); band.addColorStop(0.45, preset.id === 'day' ? '#e5f3ff' : (ultra && preset.nightLevel > 0.3 ? '#2a3546' : '#8eaac3')); band.addColorStop(1, '#14202e00');
+      band.addColorStop(0, '#e5f3ff00'); band.addColorStop(0.45, preset.id === 'day' ? '#e5f3ff' : preset.id === 'dusk' ? '#ffc397' : (ultra && preset.nightLevel > 0.3 ? '#2a3546' : '#8eaac3')); band.addColorStop(1, '#14202e00');
       g.fillStyle = band; g.fillRect(0, 75, 512, 90);
       // Ultra after dark: a ring of city neon around the horizon, so the wet road,
       // paint and glass pick up coloured streaks instead of a flat grey band.
-      if (ultra && preset.nightLevel > 0.3) {
+      if (preset.nightLevel > 0.3) {
+        // Bake strip lights into the existing reflection probe once per time change.
+        for (let i=0; i<12; i++) {
+          const x=i*43, y=82+(i%3)*9;
+          g.fillStyle='#101326'; g.fillRect(x,y,35,47);
+          g.fillStyle=['#9cfaff','#ffe0bd','#ff3879'][i%3];
+          g.fillRect(x,y,3,38); g.fillRect(x,y,34,3);
+        }
         const neon = ['#ff2d95', '#22e3ff', '#ffb02e', '#ffffff', '#9b5cff', '#22e3ff', '#ff2d95', '#ffd2a0'];
         let s = 77;
         const rnd = () => ((s = (1664525 * s + 1013904223) >>> 0) / 4294967296);
@@ -228,9 +305,9 @@ export class World {
     const sd = preset.sunDisc;
     this.sunDisc.material.opacity = sd.opacity;
     this.sunDisc.material.color.setHex(sd.color);
-    this.sunDisc.position.set(...sd.pos);
+    this.sunDisc.position.set(...sd.pos).applyEuler(this.dome.rotation);
     this.sunDisc.scale.set(sd.scale, sd.scale, 1);
-    this.sunDisc.visible = sd.opacity > 0.01;
+    this.sunDisc.visible = sd.opacity > 0.01 && this.dome.material.map === this._skyTex;
 
     this._applyGround(theme);
     applyGlow(this._glows, this.nightLevel);
@@ -267,6 +344,8 @@ export class World {
     const accent = theme.accent ?? 0x22e3ff;
     if (theme.ground !== undefined) this.groundMat.color.setHex(theme.ground);
 
+    this._plots = [];
+    this._facades = WINDOW_MATS.map(() => ({pos:[], uv:[], idx:[]}));
     this.track = track;
     this.clearance = track.width / 2 + 10; // nothing solid closer than this to the road
 
@@ -277,8 +356,15 @@ export class World {
     if (theme.district !== 'canyon') this._skyline(group, track);
     buildDistrict(group, track, theme, this.q, this._cityGlows);
     if (this.q.ultra) buildUltraDressing(group, track, theme, this._cityGlows);
+    this._finishTowers(group);
     this._flushBatches(group);
 
+    // Only reorder opaque scenery. Transparent lights retain their blending order.
+    for (const obj of group.children) {
+      if (obj.isMesh && !obj.material.transparent) {
+        obj.renderOrder = WINDOW_MATS.includes(obj.material) ? 50 : 20;
+      }
+    }
     this.cityGroup = group;
     this.scene.add(group);
   }
@@ -289,7 +375,7 @@ export class World {
     const n = track.waypoints.length;
     const slots = [];
     for (let i = 0; i < n; i += this.q.treeStep) {
-      if (Math.random() < 0.45) continue;
+      if (i <= 11 || i >= n - 3 || Math.random() < 0.45) continue; // grid stands
       const off = track.width / 2 + 6 + Math.random() * 16;
       const e = track.edgePoint(i, off);
       if (track.distanceTo(e.x, e.z) < track.width / 2 + 5) continue;
@@ -324,7 +410,7 @@ export class World {
     const n = track.waypoints.length, count = 6;
     for (let b = 0; b < count; b++) {
       const i = Math.floor((b / count) * n) + 7;
-      const idx = i % n;
+      const idx = (b === 0 ? 15 : i) % n;
       const e = track.edgePoint(idx, track.width / 2 + 15);
       if (track.distanceTo(e.x, e.z) < track.width / 2 + 9) continue; // keep clear of shortcut roads
       const road = track.waypoints[idx];
@@ -363,9 +449,69 @@ export class World {
     }
     this._batches.clear();
   }
+  // One indexed mesh per facade style. World-sized UVs keep storeys
+  // consistent across both the podium and the narrower upper floors.
   _tower(x, z, w, h, d, neonChance) {
-    this._put(BOX, WINDOW_MATS[(Math.random() * WINDOW_MATS.length) | 0], x, h / 2, z, w, h, d, true);
-    if (Math.random() < neonChance) this._put(BOX, NEON_MATS[(Math.random() * NEON_MATS.length) | 0], x, h + 0.7, z, w * 0.7, 0.8, 1.4);
+    const style = Math.floor(Math.random() * 3);
+    const lit = Math.random() < neonChance;
+    if (this.track.distanceTo(x, z) < this.clearance + Math.hypot(w, d) / 2) return;
+    if (this._plots.some(p => Math.abs(x-p.x) < (w+p.w)/2+2 && Math.abs(z-p.z) < (d+p.d)/2+2)) return;
+    this._plots.push({x,z,w,d});
+    const {pos, uv, idx} = this._facades[style];
+    const floors = Math.round(h / 3.5);
+    const offset = Math.floor(Math.abs(x+z)) % 16;
+    const tier = (bottom, top, scale, taper = 1) => {
+      const a = w*scale/2, b = d*scale/2;
+      const cut = style === 0 ? .53 : style === 1 ? .22 : 0;
+      const u = a*(1-cut), v = b*(1-cut);
+      const ring = cut ? [[-u,-b],[u,-b],[a,-v],[a,v],[u,b],[-u,b],[-a,v],[-a,-v]]
+                       : [[-a,-b],[a,-b],[a,b],[-a,b]];
+      const lo = bottom*3.5, hi = top*3.5;
+      for (let i=0; i<ring.length; i++) {
+        const [ax,az] = ring[i], [bx,bz] = ring[(i+1)%ring.length];
+        const k = pos.length/3;
+        pos.push(x+ax,lo,z+az, x+bx,lo,z+bz, x+bx*taper,hi,z+bz*taper, x+ax*taper,hi,z+az*taper);
+        const span = Math.max(1, Math.round(Math.hypot(ax-bx,az-bz)/2.35))/8;
+        const s = i/8, t = (bottom+offset)/16, end = (top+offset)/16;
+        uv.push(s,t, s+span,t, s+span,end, s,end);
+        idx.push(k,k+3,k+1,k+1,k+3,k+2);
+      }
+      const k = pos.length/3;
+      for (const [dx,dz] of ring) {
+        pos.push(x+dx*taper,hi,z+dz*taper); uv.push(.04,.004);
+      }
+      for (let i=2; i<ring.length; i++) idx.push(k,k+i,k+i-1);
+    };
+    const split = Math.floor(floors * (style === 1 ? .34 : .72));
+    tier(0, split, 1);
+    tier(split, floors, style === 1 ? .72 : .88, style === 0 ? .68 : 1);
+    const roof = floors * 3.5;
+    if (style === 2) {
+      tier(floors, floors+2, .55);
+      this._put(BOX, SKYLINE_MAT, x, roof+11, z, .45, 8, .45);
+    } else if (style === 1 && this.q.id !== 'low') {
+      // Projecting terrace slabs, inset at the chamfered corners.
+      for (let f=split; f<floors; f+=3)
+        this._put(BOX, SKYLINE_MAT, x, f*3.5+.12, z, w*.78, .24, d*.78);
+    }
+    if (lit) {
+      const size = [.4,.53,.57][style];
+      this._put(BOX, NEON_MATS[style], x, roof+.2, z, w*size, .4, d*size);
+    }
+  }
+  _finishTowers(group) {
+    this._facades.forEach(({pos,uv,idx}, i) => {
+      if (!idx.length) return;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos,3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv,2));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, WINDOW_MATS[i]);
+      mesh.castShadow = mesh.receiveShadow = true;
+      group.add(mesh);
+    });
+    this._plots = this._facades = null;
   }
   _towers(group, track, theme) {
     const n = track.waypoints.length;
@@ -391,6 +537,7 @@ export class World {
         const x = (Math.random() - 0.5) * 2 * ex * 0.8;
         const z = (Math.random() - 0.5) * 2 * ez * 0.8;
         if (track.distanceTo(x, z) < this.clearance + 8) continue;
+        if (kind === 'water' && Math.hypot((x-44)/70,(z-51)/48) < 1) continue;
         if (Math.hypot(x, z) < (theme.district === 'downtown' ? 45 : 12)) continue;
         make(x, z);
       }
@@ -399,7 +546,8 @@ export class World {
     if (kind === 'water') {
       const waterMat = new THREE.MeshStandardMaterial({ color: 0x174d62, roughness: 0.25, metalness: 0.6 });
       const water = new THREE.Mesh(new THREE.CircleGeometry(1, 64), waterMat);
-      water.scale.set(ex * 0.53, ez * 0.52, 1);
+      water.scale.set(65, 43, 1);
+      water.position.set(44, 0, 51);
       water.rotation.x = -Math.PI / 2; water.position.y = 0.035; group.add(water);
     }
     if (theme.palms) {
@@ -438,7 +586,10 @@ export class World {
       const w = 16 + Math.random() * 28, h = 40 + Math.random() * 160;
       const x = Math.cos(ang) * rx, z = Math.sin(ang) * rz;
       this._put(BOX, SKYLINE_MAT, x, h / 2, z, w, h, 16 + Math.random() * 28);
-      if (Math.random() < 0.25) this._put(BOX, NEON_MATS[(Math.random() * NEON_MATS.length) | 0], x, h + 1, z, w * 0.5, 1.2, 1.2);
+      // Setbacks and spires share the silhouette batch.
+      if (i % 3 !== 0) this._put(BOX, SKYLINE_MAT, x, h*1.055, z, w*.63, h*.11, 12);
+      if (i % 3 === 1) this._put(BOX, SKYLINE_MAT, x, h*1.19, z, 1.6, h*.16, 1.6);
+      if (Math.random() < 0.25) this._put(BOX, NEON_MATS[(Math.random() * NEON_MATS.length) | 0], x, h * [1,1.27,1.11][i%3] + .6, z, w * 0.5, 1.2, 1.2);
     }
   }
 
