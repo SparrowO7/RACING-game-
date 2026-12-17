@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>NEON STREET RUN</title>
-<link rel="stylesheet" href="style.css" />
+<link rel="stylesheet" href="style.css?v=pit-1" />
 <!-- Three.js is vendored into vendor/ (r160, same build the CDN served) so the desktop
      build runs with no internet connection. node_modules is excluded from the packaged
      app, so the copy must live here rather than being resolved from there. -->
@@ -12,17 +12,20 @@
 {
   "imports": {
     "three": "./vendor/three.module.js",
-    "./js/ai.js": "./js/ai.js?v=drift-3",
-    "./js/net.js": "./js/net.js?v=drift-3",
-    "./js/physics.js": "./js/physics.js?v=drift-3",
+    "./js/ai.js": "./js/ai.js?v=handling-1",
+    "./js/net.js": "./js/net.js?v=handling-1",
+    "./js/cars.js": "./js/cars.js?v=handling-1",
+    "./js/physics.js": "./js/physics.js?v=handling-1",
     "./js/minimap.js": "./js/minimap.js?v=drift-3",
-    "./js/game.js": "./js/game.js?v=drift-3",
+    "./js/game.js": "./js/game.js?v=mixed-1",
+    "./js/post.js": "./js/post.js?v=mixed-1",
     "./js/race.js": "./js/race.js?v=drift-3",
     "./js/maps.js": "./js/maps.js?v=drift-3",
     "./js/track.js": "./js/track.js?v=drift-3",
     "./js/road-design.js": "./js/road-design.js?v=drift-3",
-    "./js/ui.js": "./js/ui.js?v=drift-3",
-    "./js/quality.js": "./js/quality.js?v=drift-3",
+    "./js/ui.js": "./js/ui.js?v=mixed-1",
+    "./js/garage-preview.js": "./js/garage-preview.js?v=pit-1",
+    "./js/quality.js": "./js/quality.js?v=mixed-1",
     "./js/audio.js": "./js/audio.js?v=drift-2",
     "./js/ambience.js": "./js/ambience.js?v=drift-3"
   }
@@ -71,22 +74,47 @@
 </div>
 
 <!-- pause / main menu -->
-<div id="menu" class="hidden">
+<div id="menu" class="hidden" role="dialog" aria-modal="true" aria-labelledby="pit-title">
   <div class="panel">
-    <header class="pit-head"><h1>NEON STREET RUN</h1><button data-back hidden>← BACK</button></header>
+    <header class="pit-head">
+      <button data-back hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>Back</button>
+      <h1 id="pit-title"><i aria-hidden="true"></i><span>NEON STREET RUN</span></h1>
+      <span id="pause-status" role="status"></span>
+      <button data-act="close" aria-label="Close menu" title="Close menu (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+    </header>
     <div class="pit-home">
-    <div class="row"><button data-act="resume">▶ RESUME</button><button data-act="restart">⟲ RESTART RACE</button><button data-act="exit">EXIT TO MENU</button></div>
-    <p class="tip" id="pause-status"></p><nav aria-label="Settings" class="pit-links">
-      <button data-page="0" aria-controls="pit-0"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7h5l2-3h6l2 3h5v13H2z M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0"/></svg><span>Camera<small></small></span></button>
-      <button data-page="1" aria-controls="pit-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16v-5l3-6h12l3 6v7H3z M4 11h16 M6 14h2m8 0h2 M5 18v2m14-2v2"/></svg><span>Garage<small></small></span></button>
-      <button data-page="2" aria-controls="pit-2"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4l14 2-3 4 3 4-14-2"/></svg><span>Race setup<small></small></span></button>
-      <button data-page="3" aria-controls="pit-3"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17L9 5q2-3 5 0l7 10q2 5-4 5H7q-5 0-4-3z M10 15l2-4 3 4z"/></svg><span>Circuit<small></small></span></button>
-      <button data-page="4" aria-controls="pit-4"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h20v13H2z M12 17v4m-5 0h10"/></svg><span>Graphics<small></small></span></button>
-      <button data-page="5" aria-controls="pit-5"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-5v16l-5-5H3z M16 9q3 3 0 6 M19 5q6 7 0 14"/></svg><span>Sound<small></small></span></button>
-      <button data-page="6" aria-controls="pit-6"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14m7-14v14M19 5v7H5"/></svg><span>Driving<small></small></span></button>
-      <button data-page="7" aria-controls="pit-7"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h20v14H2z M6 10h1m4 0h1m4 0h1M8 15h8"/></svg><span>Controls<small></small></span></button>
-      <button data-page="8" aria-controls="pit-8"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M2 21v-2q0-5 7-5t7 5v2M16 5a3 3 0 0 1 0 6m2 3q4 1 4 6"/></svg><span>Online lobby<small>2–4 drivers</small></span></button>
-    </nav></div>
+      <div class="pit-cover">
+        <div class="pit-scene">
+          <div class="pit-skyline" aria-hidden="true"></div>
+          <div class="pit-stripe" aria-hidden="true"></div>
+          <div class="pit-track"><small></small><strong></strong></div>
+          <div id="pit-car"></div>
+        </div>
+        <dl class="pit-timing">
+          <div><dt>Lap</dt><dd id="pit-lap"></dd></div>
+          <div><dt>Time</dt><dd id="pit-time"></dd></div>
+          <div><dt>Best lap</dt><dd id="pit-best"></dd></div>
+        </dl>
+      </div>
+      <nav class="pit-links race-links" aria-label="Race">
+        <button data-page="1" aria-controls="pit-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13l3-7h12l3 7v6H3z M4 12h16 M6 15.5h2m8 0h2 M5 19v2m14-2v2"/></svg><span><b>Garage</b><small></small></span></button>
+        <button data-page="3" aria-controls="pit-3"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16l5-10c2-4 5-4 7 0l5 8c3 5-1 9-5 5l-4-4-3 4c-3 3-7 1-5-3Z"/></svg><span><b>Circuit</b><small></small></span></button>
+        <button data-page="2" aria-controls="pit-2"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4m0 1C11 1 13 9 20 5v10c-7 4-9-4-15 0"/></svg><span><b>Race setup</b><small></small></span></button>
+        <button data-page="8" aria-controls="pit-8"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M2 21v-2q0-5 7-5t7 5v2M16 5a3 3 0 0 1 0 6m2 3q4 1 4 6"/></svg><span><b>Online lobby</b><small>2–4 drivers</small></span></button>
+      </nav>
+      <nav class="pit-links pit-settings" aria-label="Settings">
+        <button data-page="0" aria-controls="pit-0"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v12H3z M16 14a4 4 0 1 1-8 0 4 4 0 1 1 8 0"/></svg><span><b>Camera</b><small></small></span></button>
+        <button data-page="4" aria-controls="pit-4"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h20v13H2z M12 17v4m-5 0h10"/></svg><span><b>Graphics</b><small></small></span></button>
+        <button data-page="5" aria-controls="pit-5"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-5v16l-5-5H3z M16 9q3 3 0 6 M19 5q6 7 0 14"/></svg><span><b>Sound</b><small></small></span></button>
+        <button data-page="6" aria-controls="pit-6"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6v13m7-13v13M19 6v6H5 M4 4h2m5 0h2m5 0h2"/></svg><span><b>Driving</b><small></small></span></button>
+        <button data-page="7" aria-controls="pit-7"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h20v14H2z M6 10h1m4 0h1m4 0h1M8 15h8"/></svg><span><b>Controls</b><small></small></span></button>
+      </nav>
+      <div class="pit-actions">
+        <button data-act="resume">Resume</button>
+        <button data-act="restart"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>Restart race</button>
+        <button data-act="exit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5"/></svg>Exit to menu</button>
+      </div>
+    </div>
     <section id="pit-0" class="pit-page" hidden>
     <h2>CAMERA</h2>
     <div class="row cameras"></div>
@@ -96,13 +124,15 @@
     <h2>GARAGE</h2>
     <div class="garage">
       <div class="row cars" aria-label="Choose your car"></div>
-          <div id="garage-preview" role="img" aria-label="Selected car preview"><span>Select a car to preview its style</span></div>
+      <div class="garage-stage"><div id="garage-preview" role="img" aria-label="Selected car preview"><span>Car preview unavailable</span></div></div>
+      <div class="garage-spec"><strong id="car-title"></strong>
       <p class="car-blurb" id="car-blurb"></p>
-      <div class="stats" id="car-stats"></div>
+      <div class="stats" id="car-stats"></div></div>
+      <div class="garage-style">
       <div class="swatch-group"><span>PAINT</span><div class="swatches paints"></div></div>
       <div class="swatch-group"><span>GLOW</span><div class="swatches glows"></div></div>
       <div class="swatch-group"><span>WHEELS</span><div class="row wheels"></div></div>
-      <p class="garage-note">Looks are cosmetic — only the car you pick changes how it drives.</p>
+      <p class="garage-note">Paint, glow and wheels are cosmetic. Garage changes restart the race.</p></div>
     </div>
     </section>
     <section id="pit-2" class="pit-page" hidden>
@@ -115,7 +145,7 @@
       <button data-laps="1">1</button><button data-laps="2">2</button><button data-laps="3">3</button>
       <button data-laps="5">5</button><button data-laps="8">8</button>
     </div>
-<p class="tip">Changing mode, difficulty, laps or circuit restarts the race.</p>
+<p class="tip">Changing mode, difficulty or laps restarts the race.</p>
     </section>
     <section id="pit-3" class="pit-page" hidden>
     <h2>MAP</h2>
@@ -123,10 +153,10 @@
 
     <h2>TIME OF DAY</h2>
     <div class="row times"></div>
-<p class="tip">Changing mode, difficulty, laps or circuit restarts the race.</p>
+<p class="tip">Applying a different circuit restarts the race.</p>
     </section>
     <section id="pit-4" class="pit-page" hidden>
-    <h2>GRAPHICS</h2>
+    <h2>QUALITY</h2>
     <div class="row quality"></div>
     </section>
     <section id="pit-5" class="pit-page" hidden>
@@ -146,7 +176,7 @@
     <section id="pit-6" class="pit-page" hidden>
     <h2>GEARBOX</h2>
     <div class="row gearbox" role="group" aria-label="Gearbox"></div>
-    <p class="tip">MANUAL: press E to shift up when it flashes (P2: .), down-shifts are automatic · AUTO: the box shifts for you · press G in a race to switch</p><div id="tilt-settings">
+    <p class="tip">In manual, press E to shift up (P2 uses the period key). Downshifts are automatic. Press G during a race to switch gearbox.</p><div id="tilt-settings">
       <h2>TILT STEERING</h2>
       <div class="row">
         <button id="invert-tilt" data-touch="invert" aria-pressed="false" hidden>INVERT TILT</button>
@@ -161,7 +191,7 @@
     <section id="pit-7" class="pit-page" hidden>
     <div id="info-panel">
       <h3>How to play</h3>
-      <p>Finish the laps ahead of the pack. Tap the handbrake to swing the tail out, then hold the slide with counter-steer and throttle — grip builds back as the slip angle comes down. Tight corner? Lift off W while steering and the nose tucks in; press W again and the tail steps out to swing it round further. Mix lift and throttle to turn the car through an L. In MANUAL, shift up to unlock more speed. Save nitrous for the straights.</p>
+      <p>Finish all laps ahead of the pack. For a tighter turn, release W while steering and tap it again. To drift, tap the handbrake, then countersteer and use the throttle to hold the slide.</p>
       <table>
         <tr><th>Action</th><th>Player 1</th><th>Player 2</th></tr>
         <tr><td>Drive / steer</td><td>W A S D</td><td>Arrow keys</td></tr>
@@ -172,7 +202,7 @@
         <tr><td>Gearbox AUTO / MANUAL</td><td>G</td><td>G</td></tr>
         <tr><td>Reset car</td><td>R</td><td>Right-Ctrl</td></tr>
       </table>
-      <p class="gears">Gears &nbsp; <b>G1</b> ≤60 &nbsp; <b>G2</b> ≤110 &nbsp; <b>G3</b> ≤175 &nbsp; <b>G4</b> ≤250 km/h &nbsp;·&nbsp; HUD shows <b>A</b> (auto) or <b>M</b> (manual)</p>
+      <p class="gears">Press <b>V</b> to cycle cameras. Press <b>Esc</b> to go back or resume. The HUD shows <b>A</b> for automatic and <b>M</b> for manual.</p>
     </div>
     </section>
     <section id="pit-8" class="pit-page online-lobby" hidden>

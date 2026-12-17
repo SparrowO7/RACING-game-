@@ -24,7 +24,7 @@ import { MAPS } from './maps.js';
 import { UI } from './ui.js';
 import { TIMES, timeById, detectSystemTime, watchSystemTime } from './timeofday.js';
 import { haptic, setHaptics, hapticsSupported } from './haptics.js';
-import { qualityById, detectQuality, QUALITY_LIST, RESOLUTION_STEPS, renderSize } from './quality.js';
+import { qualityById, detectQuality, QUALITY_LIST, RENDER_MODES, RESOLUTION_STEPS, renderSize } from './quality.js';
 import { createBloom } from './post.js';
 import { TouchControls, isTouchDevice } from './touch.js';
 import { GameAudio } from './audio.js';
@@ -58,7 +58,7 @@ export class Game {
       catch (e) { lastErr = e; console.warn('WebGL context failed with', opts, e); }
     }
     if (!this.renderer) throw lastErr;
-    // MSAA lives in the post composer (samples:4); canvas MSAA on top only doubled the cost.
+    // Full uses 4x MSAA in its scene target. Fast and Mixed skip multisampling.
     this.renderMode = 'fast';
     this.showFps = true;
     this.resolution = 100;
@@ -67,14 +67,14 @@ export class Game {
       if (saved === 50) saved = 60;
       if (RESOLUTION_STEPS.includes(saved)) this.resolution = saved;
       const mode = localStorage.getItem('nsr-render-mode');
-      if (['auto','fast','full'].includes(mode)) this.renderMode = mode;
+      if (RENDER_MODES.includes(mode)) this.renderMode = mode;
       this.showFps = localStorage.getItem('nsr-fps') !== 'off';
+      if (mode === 'auto') localStorage.setItem('nsr-render-mode', this.renderMode);
     } catch {}
-    this.fastPath = this.renderMode === 'fast';
     this._resetSample();
     this.qualityId = detectQuality();
     const q = qualityById(this.qualityId);
-    this.renderer.shadowMap.enabled = q.shadows && !this.fastPath;
+    this.renderer.shadowMap.enabled = q.shadows && this.renderMode === 'full';
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.25;
@@ -191,26 +191,28 @@ export class Game {
     this._syncBloom();
   }
 
-  // Bloom is a desktop/medium+ luxury: it adds two full-screen passes plus a mip chain.
-  // Created lazily and torn down when quality drops, so low quality pays nothing.
+  // Reuse a matching pipeline across quality changes. A later selection always
+  // wins, even if a previous dynamic import has not resolved yet.
   _syncBloom() {
     const q = qualityById(this.qualityId);
-    const want = !!q.bloom && !this.fastPath, cinematic = !!q.ultra;
-    if (!want) { this.bloom?.dispose(); this.bloom = null; this._bloomToken = (this._bloomToken || 0) + 1; this._bloomLoading = false; return; }
-    const full = cinematic && this.renderMode === 'full';
-    if (this.bloom && this.bloom.cinematic === cinematic && !!this.bloom.full === full) return;
-    if (this._bloomLoading && this._bloomCinematic === cinematic && this._bloomFull === full) return;
-    // wrong flavour (Ultra toggled): drop it and build the right one
-    this.bloom?.dispose(); this.bloom = null;
+    const cinematic = !!q.ultra, mixed = this.renderMode === 'mixed';
+    const key = q.bloom && this.renderMode !== 'fast' ? this.renderMode + ':' + cinematic : null;
+    if (key === this._bloomKey) return;
+    this._bloomKey = key;
     const token = this._bloomToken = (this._bloomToken || 0) + 1;
-    this._bloomLoading = true; this._bloomCinematic = cinematic; this._bloomFull = full;
-    createBloom(this.renderer, this.scene, { cinematic, full }).then((b) => {
+    this.bloom?.dispose();
+    this.bloom = null;
+    if (!key) return;
+    createBloom(this.renderer, this.scene, { cinematic, mixed }).then((b) => {
       if (token !== this._bloomToken) { b.dispose(); return; }
-      this._bloomLoading = false;
       this.bloom = b;
       b.setNight(timeById(this.timeId).nightLevel);
       this._resize();
-    }).catch((e) => { this._bloomLoading = false; console.warn('bloom unavailable', e); });
+    }).catch((e) => {
+      if (token !== this._bloomToken) return;
+      this._bloomKey = null;
+      console.warn('bloom unavailable', e);
+    });
   }
 
   // ---------- setup ----------
@@ -379,11 +381,10 @@ export class Game {
   setQuality(id) {
     if (!QUALITY_LIST.some((q) => q.id === id)) return;
     this.qualityId = id;
-    this.fastPath = this.renderMode === 'fast';
     this._resetSample();
     const q = qualityById(id);
 
-    this.renderer.shadowMap.enabled = q.shadows && !this.fastPath;
+    this.renderer.shadowMap.enabled = q.shadows && this.renderMode === 'full';
     this.world.setQuality(id);
 
     this.particles.dispose();
@@ -552,19 +553,18 @@ export class Game {
   }
 
   _resetSample() {
-    this._frames = this._elapsed = this._slowWindows = 0;
+    this._frames = this._elapsed = 0;
     this._warmup = 1;
   }
 
-  setRenderMode(mode, automatic = false) {
-    if (!automatic) {
-      this.renderMode = mode;
-      try { localStorage.setItem('nsr-render-mode',mode); } catch {}
-    }
-    this.fastPath = mode === 'fast';
-    this.renderer.shadowMap.enabled = !this.fastPath && qualityById(this.qualityId).shadows;
+  setRenderMode(mode) {
+    if (!RENDER_MODES.includes(mode)) return;
+    this.renderMode = mode;
+    try { localStorage.setItem('nsr-render-mode', mode); } catch {}
+    this.renderer.shadowMap.enabled = mode === 'full' && qualityById(this.qualityId).shadows;
     this._syncBloom();
     this._resetSample();
+    this.ui?.showResolution(this._viewWidth, this._viewHeight);
     this.ui?.refresh();
   }
 
@@ -580,13 +580,9 @@ export class Game {
     const fps = this._frames / this._elapsed;
     this._frames=this._elapsed=0;
     const canvas=this.renderer.domElement;
-    const effects=!this.fastPath && (this.renderer.shadowMap.enabled || this.bloom);
-    const label=Math.round(fps)+' FPS  ·  '+canvas.width+'×'+canvas.height+'  ·  '+(effects?'FX':'FAST');
+    const label=Math.round(fps)+' FPS  ·  '+canvas.width+'×'+canvas.height+'  ·  '+this.renderMode.toUpperCase();
     this.ui.meter.textContent=label;
     this.ui.lastRate.textContent=label;
-    // Latch for this session to avoid repeated shader rebuilds near the threshold.
-    this._slowWindows = fps<45 ? this._slowWindows+1 : 0;
-    if (this.renderMode==='auto' && effects && this._slowWindows>=2) this.setRenderMode('fast',true);
   }
 
   _loop() {
@@ -934,7 +930,7 @@ export class Game {
     }
     if (this.bloom?.cinematic) {
       const sp = p1 ? p1.car.speedKmh : 0;
-      this.bloom.setSpeed(Math.max(0, Math.min(1, (sp - 60) / 220)), !!(p1 && p1.car.nosActive));
+      this.bloom.setSpeed(Math.max(0, Math.min(1, (sp - 60) / 220)));
     }
   }
 
@@ -1241,7 +1237,7 @@ export class Game {
   _render() {
     const w = this._viewWidth ?? innerWidth, h = this._viewHeight ?? innerHeight, r = this.renderer;
     const split = this.mode === 'coop' && this.players.length === 2;
-    const post = !split && !this.fastPath && this.bloom;
+    const post = !split && this.bloom;
     const renderPlayer = (p) => {
       const eye = p.camera.cam.position;
       for (const a of this.ais) updateRival(a.car, eye);

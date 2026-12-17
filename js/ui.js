@@ -4,10 +4,11 @@
 // something the game doesn't actually have. Every button calls a real game method.
 
 import { GaragePreview } from './garage-preview.js';
+import { formatTime } from './race.js';
 import { MAPS } from './maps.js';
 import { CARS, PAINTS, GLOWS, WHEELS, carById, statBars } from './cars.js';
 import { TIMES } from './timeofday.js';
-import { QUALITY_LIST, RESOLUTION_STEPS } from './quality.js';
+import { QUALITY_LIST, RENDER_MODES, RESOLUTION_STEPS } from './quality.js';
 import { CAMERA_MODES } from './camera.js';
 import { AI_DIFFICULTY } from './ai.js';
 
@@ -61,7 +62,9 @@ export class UI {
     this._wire();
     this.home = this.menu.querySelector('.pit-home');
     this.backButton = this.menu.querySelector('[data-back]');
-    this.links = [...this.menu.querySelectorAll('[data-page]')];
+    this.links = [...this.menu.querySelectorAll('[data-page]')].sort((a,b)=>a.dataset.page-b.dataset.page);
+    this.resume = this.menu.querySelector('[data-act="resume"]');
+    this.heading = this.menu.querySelector('#pit-title span');
     const previewHost = document.getElementById('garage-preview');
     if (previewHost && typeof WebGLRenderingContext !== 'undefined') {
       try { this.preview = new GaragePreview(previewHost, this.menu); }
@@ -123,7 +126,7 @@ export class UI {
 
     const perf = document.createElement('div');
     perf.innerHTML = '<h2>RENDERING</h2><div class="row perf-row"></div>'+
-      '<p class="tip">Auto switches to Fast below 45 FPS. Fast skips bloom, speed blur and shadow maps without lowering resolution.</p>'+
+      '<p class="tip">Fast skips extra effects. Mixed adds soft neon glow. Full adds shadows and 4× anti-aliasing. Low quality skips these effects.</p>'+
       '<div class="row perf-info"><button data-fps>FPS</button><span>Resume to measure FPS</span></div>';
     perf.insertAdjacentHTML('afterbegin', '<h2>RESOLUTION <span class="render-size"></span></h2><div class="row perf-row resolution"></div>');
     this.renderSize = perf.querySelector('.render-size');
@@ -131,7 +134,7 @@ export class UI {
     for (const value of RESOLUTION_STEPS) mk(scales,'resolution',value,value === 100 ? 'Max' : value+'%');
     quality.after(perf);
     const modes=perf.querySelector('.perf-row:not(.resolution)');
-    for (const id of ['auto','fast','full']) mk(modes,'renderMode',id,id.toUpperCase());
+    for (const id of RENDER_MODES) mk(modes,'renderMode',id,id.toUpperCase());
     this.lastRate=perf.querySelector('.perf-info span');
     this.meter=document.createElement('span');
     this.meter.id='fps-meter';
@@ -161,7 +164,7 @@ export class UI {
     paints.innerHTML = '';
     PAINTS.forEach((p) => {
       const b = mk(paints, 'paint', p.id, null, { background: hex(p.hex) });
-      b.title = p.name;
+      b.title = p.name; b.setAttribute('aria-label','Paint '+p.name);
     });
 
     const glows = this.menu.querySelector('.glows');
@@ -169,7 +172,7 @@ export class UI {
     GLOWS.forEach((g) => {
       const b = mk(glows, 'glow', g.id, null, g.id === 'none' ? {} : { background: hex(g.hex) });
       if (g.id === 'none') b.classList.add('swatch-off');
-      b.title = g.name;
+      b.title = g.name; b.setAttribute('aria-label','Glow '+g.name);
     });
 
     const wheels = this.menu.querySelector('.wheels');
@@ -179,6 +182,24 @@ export class UI {
 
   _wire() {
     document.getElementById('pause-button').addEventListener('click', () => this.toggle());
+    this.menu.addEventListener('keydown', e => {
+      // Let buttons handle Space and Enter natively, without driving in the background.
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (!e.repeat) this.page === null ? this.close() : this.showPage();
+      } else if (e.key === 'Tab') {
+        const group = [...this.menu.querySelectorAll('button:enabled, input:enabled')]
+          .filter(el => el.getClientRects().length);
+        const first = group[0], last = group.at(-1);
+        if (e.shiftKey ? e.target === first : e.target === last) {
+          e.preventDefault();
+          (e.shiftKey ? last : first)?.focus();
+        }
+      } else if (e.key === 'Enter' && e.target.id === 'room-code') {
+        this.menu.querySelector('[data-act=join]').click();
+      }
+    });
     this.menu.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
@@ -196,7 +217,7 @@ export class UI {
         if (g.mode==='online') g.returnLobby(); else g.startOnline();
         return;
       }
-      if (d.act === 'resume') this.close();
+      if (d.act === 'resume' || d.act === 'close') this.close();
       else if (d.act === 'restart') { if (g.mode==='online') g.requestRematch(); else { g.restart(); this.close(); } }
       else if (d.act === 'host') g.hostOnline();
       else if (d.act === 'join') g.joinOnline(document.getElementById('room-code').value);
@@ -247,7 +268,13 @@ export class UI {
     const previous = this.page;
     this.page = index;
     if (index === 3) this.previewMap(this.game.mapIndex);
+    this.menu.dataset.page = index ?? 'home';
+    this.heading.textContent = index === null ? 'NEON STREET RUN' : this.links[index].querySelector('b').textContent;
     this.home.hidden = index !== null;
+    if (index === 1 || index === null) {
+      const stage = this.menu.querySelector(index === null ? '#pit-car' : '.garage-stage');
+      this.preview?.place(stage,index === null);
+    }
     this.backButton.hidden = index === null;
     this.menu.querySelectorAll('.pit-page').forEach((page, i) => page.hidden = i !== index);
     this.menu.querySelector('.panel').scrollTop = 0;
@@ -259,14 +286,21 @@ export class UI {
     this.hideFinish(); this.menu.classList.remove('hidden');
     this.game.setPaused(true); this.refresh();
     document.getElementById('pause-button').setAttribute('aria-expanded', 'true');
+    if (this.home) {
+      this.menu.querySelector('.pit-head').insertBefore(document.getElementById('game-actions'),this.menu.querySelector('[data-act=close]'));
+      this.resume.focus({ preventScroll:true });
+    }
   }
   close() {
     if (this.game.preparing || (this.game.net?.active && this.game.mode!=='online')) {
       this.showPage(8); return;
     }
+    if (this.home) this.menu.before(document.getElementById('game-actions'));
     this.menu.classList.add('hidden'); this.game.inMainMenu = false;
     this.game.setPaused(false);
-    document.getElementById('pause-button').setAttribute('aria-expanded', 'false');
+    const pause = document.getElementById('pause-button');
+    pause.setAttribute('aria-expanded', 'false');
+    if (this.home) pause.focus({ preventScroll:true });
     if (this.game.race.phase === 'finished') this.finish.classList.remove('hidden');
   }
   toggle() { this.menu.classList.contains('hidden') ? this.open() : this.close(); }
@@ -315,6 +349,29 @@ export class UI {
     this.menu.querySelector('[data-use-track]').disabled=racing || (active && !host) || this.viewedMap===g.mapIndex;
   }
 
+  _raceSummary() {
+    const g = this.game, race = g.race;
+    const online = g.mode === 'online', lobby = g.net?.active && !online;
+    const finished = race.phase === 'finished';
+    this.resume.textContent = lobby ? 'Open lobby' : g.inMainMenu ? 'Start race' : finished ? 'Results' : 'Resume';
+    document.getElementById('pause-status').textContent = lobby ? 'In lobby' : finished ? 'Finished' :
+      online ? 'Race continues' : g.inMainMenu ? 'Main menu' : 'Race paused';
+    this.menu.classList.toggle('live',online && !finished);
+    this.menu.querySelector('[data-act=restart]').hidden = g.inMainMenu || lobby || online;
+    this.menu.querySelector('[data-act=exit]').hidden = g.inMainMenu || lobby || online;
+    this.menu.querySelector('.pit-track strong').textContent = MAPS[g.mapIndex]?.name || '';
+    const mode = lobby || online ? 'Online' : g.mode === 'coop' ? 'Split screen' : 'Single player';
+    this.menu.querySelector('.pit-track small').textContent = mode + '  /  ' + g.timeId;
+    const entry = g.players?.[0] && race.entryOf(g.players[0].car);
+    const lap = document.getElementById('pit-lap'), time = document.getElementById('pit-time');
+    // Online play keeps moving. Never present a frozen timer as a live reading.
+    lap.previousElementSibling.textContent = online || lobby ? 'Laps' : 'Lap';
+    lap.textContent = online || lobby ? g.totalLaps : Math.min((entry?.lap || 0)+1,g.totalLaps)+' / '+g.totalLaps;
+    time.previousElementSibling.textContent = online || lobby ? 'Drivers' : 'Time';
+    time.textContent = online || lobby ? g.roster.length : formatTime(race.time);
+    document.getElementById('pit-best').textContent = g.bestLap ? formatTime(g.bestLap) : '--:--.-';
+  }
+
   // Mirror the live game state into the menu: active mode / laps / map / AI difficulty / car / style,
   // plus the selected car's stat bars.
   showResolution(width, height) {
@@ -332,7 +389,11 @@ export class UI {
       soundToggle.textContent = enabled ? 'SOUND: ON · MUTE ALL' : 'SOUND: OFF · UNMUTE';
       soundToggle.setAttribute('aria-pressed', String(enabled));
     }
-    const mark = (sel, test) => this.menu.querySelectorAll(sel).forEach((b) => b.classList.toggle('active', test(b)));
+    const mark = (sel, test) => this.menu.querySelectorAll(sel).forEach(b => {
+      const active = !!test(b);
+      b.classList.toggle('active',active);
+      b.setAttribute('aria-pressed',String(active));
+    });
 
     mark('[data-mode]', (b) => b.dataset.mode === g.mode);
     if (this.page === 3) this.previewMap(this.viewedMap ?? g.mapIndex);
@@ -351,8 +412,10 @@ export class UI {
     const dTip = document.getElementById('difficulty-tip');
     if (dTip) {
       dTip.textContent = hasAI
-        ? 'EASY: rivals slip often · NORMAL: the leader slips once, the back of the grid is sloppy · HARD: near-clean racing'
-        : 'AI rivals only race in SINGLE mode.';
+        ? { easy: 'Rivals make frequent mistakes. Watch for openings in corners.',
+            normal: 'Expect a consistent leader and more mistakes further back.',
+            hard: 'Rivals rarely slip up. Make every overtake count.' }[g.aiDifficulty]
+        : 'AI rivals only race in single player.';
     }
     // AUTO is active while the game is still following the system theme
     mark('[data-time]', (b) => (b.dataset.time === 'auto' ? g.timeAuto : !g.timeAuto && b.dataset.time === g.timeId));
@@ -372,13 +435,7 @@ export class UI {
     mark('[data-music]', (b) => b.dataset.music === g.soundscape.music);
     mark('[data-nature]', (b) => (b.dataset.nature === 'on') === g.soundscape.nature);
     mark('[data-camera]', b => b.dataset.camera === g.cameraMode);
-    this.menu.querySelector('[data-act="resume"]').textContent = g.inMainMenu ? '▶ START RACE' : g.race.phase === 'finished' ? '▶ RESULTS' : '▶ RESUME';
-    document.getElementById('pause-status').textContent = g.inMainMenu ? 'Choose your settings, then start the race.' : 'Race paused · Resume continues; Exit discards this race.';
-
-    if (g.net?.active) {
-      if (g.mode!=='online') this.menu.querySelector('[data-act="resume"]').textContent='OPEN LOBBY';
-      document.getElementById('pause-status').textContent=g.mode==='online'?'Online race continues while the menu is open.':'Choose a car in Garage. The host controls the race.';
-    }
+    this._raceSummary();
     // Only offer the vibration toggle where the device can actually vibrate, rather than
     // showing a switch that silently does nothing.
     const hapticsRow = document.getElementById('haptics-row');
@@ -400,12 +457,14 @@ export class UI {
 
     const spec = carById(g.p1Car);
     const current = key => this.menu.querySelector('[data-' + key + '].active')?.textContent || '';
-    const values = [current('camera'), spec.name, current('mode') || 'Online',
+    const mode = g.mode === 'single' ? '3 AI / '+g.aiDifficulty : g.mode === 'coop' ? 'Split screen' : 'Online';
+    const values = [current('camera'), spec.name, mode,
       MAPS[g.mapIndex]?.name, current('quality'), g.audio?.enabled ? current('music') : 'Muted',
       current('gearbox'), 'How to play',g.room ? g.net.code+' · '+g.roster.length+'/4' : '2–4 drivers'];
     this.links?.forEach((button,i) => button.querySelector('small').textContent = values[i]);
     this.preview?.select(g.p1Car, g.p1Style);
     this.menu.querySelectorAll('[data-car]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.car === g.p1Car)));
+    document.getElementById('car-title').textContent = spec.name;
     const blurb = document.getElementById('car-blurb');
     if (blurb) blurb.textContent = `${spec.class} · ${spec.topSpeedKmh} km/h — ${spec.blurb}`;
 
@@ -425,7 +484,10 @@ export class UI {
           pip.className = 'pip' + (i <= value ? ' on' : '');
           pips.appendChild(pip);
         }
-        row.append(label, pips);
+        const rating = document.createElement('b');
+        rating.textContent = value;
+        rating.setAttribute('aria-label',value+' out of 10');
+        row.append(label, pips, rating);
         stats.appendChild(row);
       }
     }

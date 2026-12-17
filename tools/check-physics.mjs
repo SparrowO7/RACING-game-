@@ -9,7 +9,7 @@ import { AIController } from '../js/ai.js';
 import { MAPS } from '../js/maps.js';
 import { DriftChain } from '../js/race.js';
 import { controlPoints, splineLoop } from '../js/trackgeom.js';
-import { CARS, carById, gearsFor } from '../js/cars.js';
+import { CARS, carById, gearsFor, statBars } from '../js/cars.js';
 
 let failures = 0;
 const check = (name, pass, detail = '') => {
@@ -120,6 +120,60 @@ function run(car, inp, seconds, dt = 1 / 60, autoShift = true) {
   check('braking slows the car', car.speedKmh < fast * 0.5, `${fast.toFixed(0)} -> ${car.speedKmh.toFixed(0)} km/h`);
   run(car, input({ brake: 1 }), 4);
   check('holding brake engages reverse', car.fwdSpeed < -1, `${car.fwdSpeed.toFixed(1)} m/s`);
+}
+
+// Garage ratings must agree with timed launches and the actual tyre model.
+{
+  const launches = CARS.map(spec => {
+    const car = makeCar(spec.id);
+    const gas = input({ throttle: 1 });
+    const dt = 1/120;
+    let t = 0;
+    while (car.speedKmh < 100 && t < 15) {
+      if (car.speedKmh >= car.gears[car.gear].up) car.gear++;
+      stepVehicle(car, gas, dt);
+      t += dt;
+    }
+    return { t, rating: statBars(spec).ACCELERATION };
+  }).sort((a,b) => a.t-b.t);
+  check('garage acceleration follows timed 0-100 runs', launches.every(({t,rating},i) =>
+    t < 15 && (!i || rating <= launches[i-1].rating)));
+  const bars = id => statBars(carById(id));
+  check('Vector Zero garage ratings unchanged', Object.values(bars('vector')).join('/') === '5/3/5/5/4');
+  check('grip car outranks drift car for control', bars('kestrel').HANDLING > bars('drifter').HANDLING &&
+    bars('kestrel').GRIP > bars('drifter').GRIP);
+}
+
+// Hold a turn for 0.6 s, then centre the wheel and watch the rear settle.
+function cornerTrial(id, kmh, mode, hz) {
+  const c = makeCar(id);
+  c.isPlayer = true;
+  c.speedKmh = kmh;
+  c.vel.z = c.speed = c.fwdSpeed = kmh/3.6;
+  c.gear = c.gears.findIndex(g => g.up > kmh);
+  let peak = 0;
+  for (let i=0; i<1.6*hz; i++) {
+    const t = i/hz;
+    if (c.speedKmh >= c.gears[c.gear].up) c.gear++;
+    const lift = mode === 'lift' && t >= .15 && t < .35;
+    stepVehicle(c, input({ throttle: lift ? 0 : 1, steer: t < .6 ? -1 : 0,
+      handbrake: mode === 'slide' && t < .4 }), 1/hz);
+    peak = Math.max(peak,c.slipAngle);
+  }
+  return { peak, end: c.slipAngle, turn: Math.abs(c.heading) };
+}
+for (const hz of [30,60,120]) {
+  for (const spec of CARS) {
+    const turns = [60,80,100,140,180].map(k => cornerTrial(spec.id,k,'normal',hz));
+    check(spec.name+' controlled turns at '+hz+' Hz', turns.every(r => r.peak < .12 && r.turn > .05));
+    if (spec.slideRecovery) {
+      const slide = cornerTrial(spec.id,100,'slide',hz);
+      check(spec.name+' handbrake slide and recovery at '+hz+' Hz', slide.peak > .25 && slide.end < .05);
+    }
+  }
+  const rx = cornerTrial('drifter',100,'normal',hz);
+  const lift = cornerTrial('drifter',100,'lift',hz);
+  check('Tandem RX lift and reapply rotates the car at '+hz+' Hz', lift.peak > .17 && lift.turn > rx.turn*1.5);
 }
 
 // --- 5. steering turns the car, and a measured corner stays planted ---

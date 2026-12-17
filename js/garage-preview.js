@@ -42,9 +42,22 @@ export class GaragePreview {
     this.tick=this.tick.bind(this);
     this.observer=new IntersectionObserver(entries=>{
       this.visible=entries[0].isIntersecting;
-      if(this.visible&&!this.running){this.running=true;this.frame=requestAnimationFrame(this.tick);}
+      this.requestDraw();
     });
     this.observer.observe(host);
+    this.resize = new ResizeObserver(()=>this.requestDraw());
+    this.resize.observe(host);
+  }
+  // Share the same car, context and canvas with the pause screen.
+  place(stage,still) {
+    this.still = still;
+    if (this.host.parentNode !== stage) stage.append(this.host);
+    this.requestDraw();
+  }
+  requestDraw() {
+    if (!this.visible || this.running) return;
+    this.running = true;
+    this.frame = requestAnimationFrame(this.tick);
   }
   select(id,style) {
     const key=JSON.stringify([id,style]); if(key===this.selection) return;
@@ -54,12 +67,13 @@ export class GaragePreview {
     this.car.group.rotation.y=-.28;
     this.car.isPlayer=true;
     this.pendingBody=true;
-    this.host.setAttribute('aria-label',`${carById(id).name} rotating preview`);
+    this.requestDraw();
+    this.host.setAttribute('aria-label',`${carById(id).name} preview`);
   }
   tick(now) {
     if(!this.visible||this.menu.classList.contains('hidden')){this.running=false;return;}
-    this.frame=requestAnimationFrame(this.tick);
-    if(now-this.last<33||document.hidden) return;
+    this.running=false;
+    if (now-this.last<33 || document.hidden) { this.requestDraw(); return; }
     const dt=Math.min((now-this.last)/1000,.05); this.last=now;
     const width=this.host.clientWidth,height=this.host.clientHeight;
     if(!width||!height||!this.car) return;
@@ -68,17 +82,20 @@ export class GaragePreview {
       setHeroBody(this.car,true);
       this.pendingBody=false;
     }
-    if(width!==this.width||height!==this.height){
+    if(width!==this.width||height!==this.height||this.lastStill!==this.still){
+      this.lastStill=this.still;
       this.width=width;this.height=height;this.renderer.setSize(width,height,false);
       this.camera.aspect=width/height;
-      const distance=Math.max(5.85,10.6/this.camera.aspect);
-      this.camera.position.set(.65,.285,.76).setLength(distance);
-      this.camera.position.y+=.69;
-      this.camera.lookAt(0,.69,0);
+      const distance=this.still ? Math.max(5.05,9.5/this.camera.aspect) : Math.max(6.1,10/this.camera.aspect);
+      this.camera.position.set(.65,this.still ? .19 : .285,.76).setLength(distance);
+      this.camera.position.y+=.39;
+      this.camera.lookAt(0,.39,0);
       this.camera.updateProjectionMatrix();
     }
-    if(!this.reduced.matches)this.car.group.rotation.y+=dt*.22;
+    if (this.still) this.car.group.rotation.y=-.32;
+    else if(!this.reduced.matches) this.car.group.rotation.y+=dt*.22;
+    if ((!this.still && !this.reduced.matches) || this.car._heroLoading) this.requestDraw();
     this.renderer.render(this.scene,this.camera);
   }
-  dispose(){cancelAnimationFrame(this.frame);this.observer.disconnect();this.car?.dispose();this.scene.environment?.dispose();this.renderer.dispose();this.renderer.domElement.remove();}
+  dispose(){cancelAnimationFrame(this.frame);this.observer.disconnect();this.resize.disconnect();this.car?.dispose();this.scene.environment?.dispose();this.renderer.dispose();this.renderer.domElement.remove();}
 }

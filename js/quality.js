@@ -60,7 +60,7 @@ export const QUALITY = {
     heroBody: true,
   },
   // Laptop/desktop only: everything in High plus the cinematic layer — a wet, reflective
-  // road, a brighter reflection environment, colour grading, vignette and speed blur.
+  // road, a brighter reflection environment, colour grading, vignette and film grain.
   ultra: {
     id: 'ultra',
     name: 'Ultra',
@@ -81,6 +81,7 @@ export const QUALITY = {
   },
 };
 
+export const RENDER_MODES = ['fast', 'mixed', 'full'];
 export const RESOLUTION_STEPS = [100, 85, 70, 60];
 
 // Scale from the preset's maximum buffer each time, never from the last selection.

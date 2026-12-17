@@ -8,9 +8,8 @@
 // Bloom is tuned by night level: at night the lamps, headlights, tail lights and neon
 // get a soft glow; by day it is barely there, only catching the brightest highlights.
 //
-// Auto runs the cinematic pass after OutputPass, on display-ready (sRGB 0..1) colour: radial
-// speed blur, light chromatic fringing, a cool-shadow / warm-highlight grade, a gentle
-// S-curve, vignette and film grain. One full-screen pass, ~10 texture taps.
+// Mixed and Full Ultra combine glow, tone mapping and colour correction in one
+// pass at the selected scene resolution. Only the glow textures are smaller.
 
 const CINEMATIC = {
   uniforms: {
@@ -18,7 +17,8 @@ const CINEMATIC = {
     tGlow: { value: null },
     uTime: { value: 0 },
     uSpeed: { value: 0 },
-    uNos: { value: 0 },
+    tWideGlow: { value: null },
+    uGlowGain: { value: 0 },
     uNight: { value: 0 },
     uRes: { value: null },
   },
@@ -26,32 +26,24 @@ const CINEMATIC = {
     varying vec2 vUv;
     void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: /* glsl */`
-    uniform sampler2D tDiffuse, tGlow;
-    uniform float uTime, uSpeed, uNos, uNight;
+    uniform sampler2D tDiffuse, tGlow, tWideGlow;
+    uniform float uTime, uSpeed, uGlowGain, uNight;
     uniform vec2 uRes;
     varying vec2 vUv;
     void main() {
-      vec2 c = vUv - 0.5;
-      float r = length(c);
-      #ifdef FULL_SHARP
-      // Match UnrealBloomPass additive blending (SRC_ALPHA, ONE) before ACES.
-      vec4 glow = texture2D(tGlow, vUv);
-      gl_FragColor = vec4(texture2D(tDiffuse, vUv).rgb + glow.rgb * glow.a, 1.0);
+      #ifdef MIXED
+        vec3 glow = mix(texture2D(tGlow, vUv).rgb, texture2D(tWideGlow, vUv).rgb, 0.45) * uGlowGain;
+      #else
+        // Match UnrealBloomPass additive blending (SRC_ALPHA, ONE) before ACES.
+        vec4 composite = texture2D(tGlow, vUv);
+        vec3 glow = composite.rgb * composite.a;
+      #endif
+      gl_FragColor = vec4(texture2D(tDiffuse, vUv).rgb + glow, 1.0);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
+      #ifdef ULTRA_GRADE
+      float r = length(vUv - 0.5);
       vec3 col = gl_FragColor.rgb;
-      #else
-      // radial blur: centre stays sharp, edges smear outward with speed
-      vec2 dir = c * (uSpeed * 0.006 + uNos * 0.009) * smoothstep(0.32, 0.7, r);
-      vec3 col = vec3(0.0);
-      for (int i = 0; i < 3; i++) col += texture2D(tDiffuse, vUv - dir * (float(i) / 2.0)).rgb;
-      col /= 3.0;
-      // chromatic fringing toward the edges
-      float ca = (0.0002 + uSpeed * 0.0008) * r;
-      col.r = mix(col.r, texture2D(tDiffuse, vUv + c * ca).r, 0.65);
-      col.b = mix(col.b, texture2D(tDiffuse, vUv - c * ca).b, 0.65);
-      col = clamp(col, 0.0, 1.0);
-      #endif
       // split-tone grade: cool shadows, warm highlights, then a soft S-curve
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col *= mix(vec3(0.9, 1.0, 1.1), vec3(1.07, 1.0, 0.9), smoothstep(0.12, 0.8, l));
@@ -61,20 +53,32 @@ const CINEMATIC = {
       // vignette tightens a little with speed
       float v = smoothstep(0.9, 0.28, r * (1.0 + 0.2 * uSpeed));
       col *= mix(0.58, 1.0, v);
+      #ifdef MIXED
+      col = mix(gl_FragColor.rgb, col, 0.5);
+      #else
       // grain
       float g = fract(sin(dot(floor(vUv * uRes) + fract(uTime) * 97.0, vec2(12.9898, 78.233))) * 43758.5453);
       col += (g - 0.5) * (0.03 + 0.02 * uNight);
+      #endif
       gl_FragColor = vec4(col, 1.0);
+      #endif
     }`,
 };
 
 // Full Ultra keeps the original five glow scales, but never writes glow or
 // display colour back into a multisampled HDR buffer. Only the scene needs MSAA.
-function fullPipeline(renderer, scenePass, target, bloom, grade, BloomPass) {
+function sharpPipeline(renderer, scenePass, target, bloom, grade, BloomPass, mixed) {
   const quad = bloom.fsQuad;
   grade.renderToScreen = true;
-  grade.material.defines.FULL_SHARP = 1;
-  grade.uniforms.tGlow.value = bloom.renderTargetsHorizontal[0].texture;
+  const levels = mixed ? 2 : bloom.nMips;
+  if (mixed) {
+    // Read just the first two blurred levels directly, skipping the composite pass.
+    grade.material.defines.MIXED = 1;
+    grade.uniforms.tGlow.value = bloom.renderTargetsVertical[0].texture;
+    grade.uniforms.tWideGlow.value = bloom.renderTargetsVertical[1].texture;
+  } else {
+    grade.uniforms.tGlow.value = bloom.renderTargetsHorizontal[0].texture;
+  }
   for (const rt of [bloom.renderTargetBright, ...bloom.renderTargetsHorizontal, ...bloom.renderTargetsVertical]) {
     rt.depthBuffer = false;
   }
@@ -100,7 +104,7 @@ function fullPipeline(renderer, scenePass, target, bloom, grade, BloomPass) {
         bloom.highPassUniforms.luminosityThreshold.value = bloom.threshold;
         draw(bloom.materialHighPassFilter, bloom.renderTargetBright);
         let input = bloom.renderTargetBright;
-        for (let i = 0; i < bloom.nMips; i++) {
+        for (let i = 0; i < levels; i++) {
           const blur = bloom.separableBlurMaterials[i];
           const u = blur.uniforms;
           u.colorTexture.value = input.texture;
@@ -111,10 +115,12 @@ function fullPipeline(renderer, scenePass, target, bloom, grade, BloomPass) {
           input = bloom.renderTargetsVertical[i];
           draw(blur, input);
         }
-        const composite = bloom.compositeMaterial;
-        composite.uniforms.bloomStrength.value = bloom.strength;
-        composite.uniforms.bloomRadius.value = bloom.radius;
-        draw(composite, bloom.renderTargetsHorizontal[0]);
+        if (!mixed) {
+          const composite = bloom.compositeMaterial;
+          composite.uniforms.bloomStrength.value = bloom.strength;
+          composite.uniforms.bloomRadius.value = bloom.radius;
+          draw(composite, bloom.renderTargetsHorizontal[0]);
+        }
         grade.material.depthTest = grade.material.depthWrite = false;
         grade.render(renderer, null, target);
       } finally {
@@ -127,54 +133,51 @@ function fullPipeline(renderer, scenePass, target, bloom, grade, BloomPass) {
 
 export async function createBloom(renderer, scene, opts = {}) {
   const base = '../vendor/addons/postprocessing/';
-  const cinematic = !!opts.cinematic;
+  const cinematic = !!opts.cinematic, mixed = !!opts.mixed;
+  const sharp = cinematic || mixed;
   const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }, { ShaderPass }, THREE] = await Promise.all([
     import(base + 'EffectComposer.js'),
     import(base + 'RenderPass.js'),
     import(base + 'UnrealBloomPass.js'),
     import(base + 'OutputPass.js'),
-    cinematic ? import(base + 'ShaderPass.js') : Promise.resolve({}),
+    sharp ? import(base + 'ShaderPass.js') : Promise.resolve({}),
     import('three'),
   ]);
 
   const size = renderer.getSize(new THREE.Vector2());
-  const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
-  const full = cinematic && !!opts.full;
+  const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: mixed ? 0 : 4 });
   const renderPass = new RenderPass(scene, null);
   const bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.6, 0.5, 0.85);
 
-
-  let grade = null;
+  const grade = sharp ? new ShaderPass(CINEMATIC) : null;
   if (cinematic) {
-    CINEMATIC.uniforms.uRes.value = new THREE.Vector2(size.x, size.y);
-    grade = new ShaderPass(CINEMATIC);   // clones the uniforms
-
+    grade.material.defines.ULTRA_GRADE = 1;
+    grade.uniforms.uRes.value = size.clone();
   }
-  const composer = full ? fullPipeline(renderer, renderPass, target, bloom, grade, UnrealBloomPass)
+  const composer = sharp ? sharpPipeline(renderer, renderPass, target, bloom, grade, UnrealBloomPass, mixed)
     : new EffectComposer(renderer, target);
-  if (!full) {
+  if (!sharp) {
     composer.addPass(renderPass);
     composer.addPass(bloom);
     composer.addPass(new OutputPass());
-    if (grade) composer.addPass(grade);
   }
   const u = grade?.uniforms;
-  let speed = 0, nos = 0;
+  let speed = 0;
 
   return {
-    pass: bloom, full,
+    pass: bloom, mixed,
     cinematic,
     setSize(w, h) {
       const pr = renderer.getPixelRatio();
-      if (full) composer.setSize(renderer.domElement.width, renderer.domElement.height);
+      if (sharp) composer.setSize(renderer.domElement.width, renderer.domElement.height);
       else {
         composer.setPixelRatio(pr);
         composer.setSize(w, h);
       }
-      u?.uRes.value.set(w * pr, h * pr);
+      if (cinematic) u.uRes.value.set(w * pr, h * pr);
     },
     setNight(n) {
-      bloom.strength = 0.2 + 0.4 * n + (u ? 0.12 * n : 0);
+      bloom.strength = 0.2 + 0.4 * n + (cinematic ? 0.12 * n : 0);
       bloom.radius = 0.35 + 0.15 * n;
       bloom.threshold = 1.0 - 0.12 * n;
       // Keep daylight and sunset reflections local. Preserve the neon night mix.
@@ -183,16 +186,18 @@ export async function createBloom(renderer, scene, opts = {}) {
         bloom.radius = .24;
         bloom.threshold = 1.18;
       }
-      if (u) u.uNight.value = n;
+      // Full combines weights totalling 3 and multiplies by the resulting alpha.
+      // Apply half that total gain to the two-layer approximation.
+      if (mixed) u.uGlowGain.value = 0.5 * (3 * bloom.strength) ** 2;
+      if (cinematic) u.uNight.value = n;
     },
-    // 0..1 speed factor and nitrous on/off from the player's car (Ultra blur/vignette)
-    setSpeed(s, n) { speed = s; nos = n ? 1 : 0; },
+    // 0..1 speed factor for the Ultra vignette.
+    setSpeed(s) { speed = s; },
     render(camera, dt = 1 / 60) {
       renderPass.camera = camera;
-      if (u) {
+      if (cinematic) {
         u.uTime.value = (u.uTime.value + dt) % 100;
         u.uSpeed.value += (speed - u.uSpeed.value) * Math.min(1, dt * 4);
-        u.uNos.value += (nos - u.uNos.value) * Math.min(1, dt * 5);
       }
       composer.render(dt);
     },

@@ -8,6 +8,7 @@
 // personality. Stays drop-in compatible with `new AIController(car, waypoints)`.
 import { clamp } from './utils.js';
 import { CAR } from './physics.js';
+import { rearGripFactor } from './cars.js';
 import { loopNormals } from './trackgeom.js';
 
 export const AI_DIFFICULTY = {
@@ -158,14 +159,21 @@ export function speedProfile(line, latAcc, vTop, decel) {
 const BASE_LAT = 13.5;
 const _profileCache = new WeakMap();
 
+// Plan the corner around the axle that runs out of grip first. A loose
+// rear can otherwise push the AI off line even at its target speed.
+function cornerGrip(spec) {
+  return (spec.gripScale ?? 1) * Math.min(1, rearGripFactor(spec));
+}
+
 function profileFor(line, car, skill) {
   let perLine = _profileCache.get(line);
   if (!perLine) { perLine = new Map(); _profileCache.set(line, perLine); }
   const spec = car.spec || {};
   const top = (spec.topSpeedKmh || 250) / 3.6;
-  const key = `${spec.gripScale ?? 1}|${top}|${skill.grip}|${skill.top}|${skill.brake}`;
+  const grip = cornerGrip(spec);
+  const key = `${grip}|${top}|${skill.grip}|${skill.top}|${skill.brake}`;
   if (!perLine.has(key)) {
-    perLine.set(key, speedProfile(line, BASE_LAT * (spec.gripScale ?? 1) * skill.grip, top * skill.top, CAR.brakeForce * skill.brake));
+    perLine.set(key, speedProfile(line, BASE_LAT * grip * skill.grip, top * skill.top, CAR.brakeForce * skill.brake));
   }
   return perLine.get(key);
 }
@@ -323,8 +331,8 @@ export class AIController {
   _parityProfile() {
     const spec = this.car.spec || {};
     const top = Math.min(spec.topSpeedKmh || 250, this.rivalTopKmh || Infinity);
-    const grip = Math.min(spec.gripScale ?? 1, this.rivalGrip || Infinity);
-    if (top >= (spec.topSpeedKmh || 250) && grip >= (spec.gripScale ?? 1)) return null;
+    const grip = Math.min(cornerGrip(spec), this.rivalGrip || Infinity);
+    if (top >= (spec.topSpeedKmh || 250) && grip >= cornerGrip(spec)) return null;
     const key = top + '|' + grip;
     if (this._parKey !== key) {
       this._parKey = key;
@@ -342,7 +350,7 @@ export class AIController {
     for (const r of list) {
       if (!r || r === this.car) continue;
       rivalTop = Math.max(rivalTop, r.spec?.topSpeedKmh || 0);
-      rivalGrip = Math.max(rivalGrip, r.spec?.gripScale ?? 1);
+      rivalGrip = Math.max(rivalGrip, cornerGrip(r.spec ?? {}));
       let st = this._rivalState.get(r);
       const rx = r.position.x, rz = r.position.z;
       if (!st) {

@@ -24,14 +24,30 @@ export function gearsFor(topSpeedKmh, accelScale = 1) {
   });
 }
 
-// 0..10 bars for the garage, derived from the same numbers the physics uses so the
-// display can never drift from how the car actually drives. Each stat is mapped across
-// the range the catalogue actually spans â€” a flat scale compressed every car onto the
-// same bar and made genuinely different cars look identical.
+// Rear tyre multiplier shared by the garage and the tyre model.
+export function rearGripFactor(spec) {
+  return 1 / (1 + ((spec.driftiness ?? 1) - 1) * 0.55);
+}
+
+// Estimate mean acceleration to 100 km/h from the gears actually used.
+// This accounts for car mass, gearing and shift points without running a
+// simulation in the menu. The physics tests verify the order against timed runs.
+function launchAcceleration(spec) {
+  const target = 100 / 3.6;
+  let speed = 0, seconds = 0;
+  for (const gear of gearsFor(spec.topSpeedKmh, spec.accelScale)) {
+    const next = Math.min(target, gear.up / 3.6);
+    seconds += (next - speed) / gear.accel;
+    if (next === target) break;
+    speed = next;
+  }
+  return target / seconds * (1300 / (spec.massKg ?? 1300));
+}
+
 const STAT_RANGES = {
   topSpeedKmh: [215, 300],
-  accelScale: [0.90, 1.30],
-  steerScale: [0.80, 1.30],
+  acceleration: [6.0, 7.12],
+  handling: [0.80, 1.30],
   gripScale: [0.80, 1.30],
   nosPower: [0.85, 1.30],
 };
@@ -42,11 +58,15 @@ function bar(value, [lo, hi]) {
 }
 
 export function statBars(spec) {
+  const front = spec.gripScale, rear = front * rearGripFactor(spec);
+  // Grip averages both axles. Handling favours a planted rear over extra
+  // steering lock, which is useful for catching a slide but can feel twitchy.
+  const handling = (spec.steerScale + rear + Math.min(rear,front)) / 3;
   return {
     'TOP SPEED': bar(spec.topSpeedKmh, STAT_RANGES.topSpeedKmh),
-    ACCELERATION: bar(spec.accelScale, STAT_RANGES.accelScale),
-    HANDLING: bar(spec.steerScale, STAT_RANGES.steerScale),
-    GRIP: bar(spec.gripScale, STAT_RANGES.gripScale),
+    ACCELERATION: bar(launchAcceleration(spec), STAT_RANGES.acceleration),
+    HANDLING: bar(handling, STAT_RANGES.handling),
+    GRIP: bar((front + rear) / 2, STAT_RANGES.gripScale),
     NITRO: bar(spec.nosPower, STAT_RANGES.nosPower),
   };
 }
@@ -86,7 +106,7 @@ export const CARS = [
     name: 'Kestrel R',
     look: 'classic',   // uses the classic procedural model (vehicle-classic.js)
     class: 'Grip',
-    blurb: 'Light and pointy. Highest cornering grip, modest top end.',
+    blurb: 'Light, precise and planted through tight bends. Gives up speed on long straights.',
     topSpeedKmh: 228,
     accelScale: 1.08, gripScale: 1.22, steerScale: 1.18, nosPower: 0.9, driftiness: 0.8,
     paint: 0x8aff6b, accent: 0xffffff,
@@ -100,9 +120,9 @@ export const CARS = [
     id: 'torrent', massKg: 1550,
     name: 'Torrent V8',
     class: 'Muscle',
-    blurb: 'Huge thrust, lazy grip. Oversteers on power â€” hold it with the throttle.',
+    blurb: 'Quickest off the line. Brake early and feed in power as you straighten out.',
     topSpeedKmh: 262,
-    accelScale: 1.25, gripScale: 0.86, steerScale: 0.86, nosPower: 1.15, driftiness: 1.35,
+    accelScale: 1.25, gripScale: 0.98, steerScale: 0.95, nosPower: 1.15, driftiness: 1.10, slideRecovery: 3,
     paint: 0xffd23f, accent: 0xff2d95,
     body: {
       profile: 'muscle',
@@ -114,9 +134,9 @@ export const CARS = [
     id: 'apex', massKg: 1350,
     name: 'Apex Wedge',
     class: 'Top speed',
-    blurb: 'Low, wide, aero-led. Fastest in a straight line, needs smooth hands.',
+    blurb: 'Highest top speed and strongest nitro. Smooth steering pays off in fast sweepers.',
     topSpeedKmh: 288,
-    accelScale: 0.95, gripScale: 1.05, steerScale: 0.92, nosPower: 1.25, driftiness: 0.95,
+    accelScale: 0.95, gripScale: 1.09, steerScale: 0.96, nosPower: 1.25, driftiness: 0.95, slideRecovery: 1.5,
     paint: 0x22e3ff, accent: 0xff2d95,
     body: {
       profile: 'wedge',
@@ -128,9 +148,9 @@ export const CARS = [
     id: 'drifter', massKg: 1250,
     name: 'Tandem RX',
     class: 'Drift',
-    blurb: 'Widebody drift coupe. Loose rear and huge counter-steer lock for long slides.',
+    blurb: 'Tap the handbrake mid-turn for a wider slide. Centre the steering to catch it.',
     topSpeedKmh: 238,
-    accelScale: 1.05, gripScale: 0.92, steerScale: 1.25, nosPower: 0.95, driftiness: 1.6,
+    accelScale: 1.05, gripScale: 1.08, steerScale: 1.14, nosPower: 0.95, driftiness: 1.44, slideRecovery: 4,
     paint: 0xffffff, accent: 0xff2d95,
     body: {
       profile: 'rally',

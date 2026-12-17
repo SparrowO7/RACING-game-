@@ -185,6 +185,46 @@ console.log('PASS menu: repeated countdown pause/resume, active race, lap settin
   console.log('PASS difficulty: setAIDifficulty validates ids, saves the choice, survives storage errors, respawns only in SINGLE');
 }
 
+// Exercise the real post passes with a recording renderer. A slow frame sample
+// must never change a manually selected mode or downscale the scene.
+{
+  const { RENDER_MODES } = await import('../js/quality.js');
+  const { createBloom } = await import('../js/post.js');
+  assert.deepEqual(RENDER_MODES, ['fast', 'mixed', 'full']);
+  const draws = [];
+  const renderer = {
+    shadowMap: {}, domElement: { width: 960, height: 540 }, autoClear: true,
+    getSize: v => v.set(960, 540), getPixelRatio: () => 1,
+    getRenderTarget() { return this.target; }, setRenderTarget(t) { this.target = t; },
+    clear() {}, render() { draws.push(this.target); },
+  };
+  const g = Object.assign(Object.create(Game.prototype), {
+    renderer, qualityId: 'ultra', _syncBloom() {}, isSuspended: () => false,
+    ui: { refresh() {}, showResolution() {}, meter: {}, lastRate: {} },
+  });
+  for (const mode of RENDER_MODES) {
+    g.setRenderMode(mode);
+    g.setRenderMode('auto');
+    for (let i = 0; i < 100; i++) g._sampleFrames(1/20);
+    assert.equal(g.renderMode, mode);
+    assert.ok(g.ui.meter.textContent.endsWith(mode.toUpperCase()));
+    assert.equal(renderer.shadowMap.enabled, mode === 'full');
+    if (mode === 'fast') continue;
+    const mixed = mode === 'mixed';
+    const post = await createBloom(renderer, new THREE.Scene(), { cinematic:true, mixed });
+    draws.length = 0;
+    post.setSize(960, 540);
+    post.setNight(1);
+    post.render(new THREE.PerspectiveCamera());
+    assert.deepEqual([draws[0].width, draws[0].height, draws[0].samples], [960, 540, mixed ? 0 : 4]);
+    assert.equal(draws.length - 1, mixed ? 6 : 13);
+    assert.equal(draws.at(-1), null);
+    assert.equal(renderer.autoClear, true);
+    post.dispose();
+  }
+  console.log('PASS rendering: fixed modes, scene resolution, shadows, MSAA and post passes');
+}
+
 const sizes = [];
 game.renderer = { setSize: (...args) => sizes.push(args) };
 window.visualViewport = { width: 844, height: 390 }; game._resize();

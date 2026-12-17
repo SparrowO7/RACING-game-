@@ -8,7 +8,7 @@ const PEER_SRC = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
 const PREFIX = 'nsr4-';
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const TOPIC = 'nsr4k/'; // Separate from legacy 1v1 rooms.
-const PROTOCOL = 'grid4-v3';
+const PROTOCOL = 'grid4-v4';
 const P2P_TIMEOUT = 8000;    // then try the relay
 const RELAY_PING = 2000;
 const RELAY_LOST = 9000;     // silence this long = opponent gone

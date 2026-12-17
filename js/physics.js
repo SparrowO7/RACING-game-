@@ -1,6 +1,6 @@
 // Two-axle vehicle dynamics with a six-speed engine and load-sensitive tyres.
 import { clamp, damp } from './utils.js';
-import { gearsFor, DEFAULT_SPEC } from './cars.js';
+import { gearsFor, DEFAULT_SPEC, rearGripFactor } from './cars.js';
 
 const KMH = 3.6;
 
@@ -207,15 +207,9 @@ function integrateVehicle(car, input, dt) {
   const slipFront = Math.atan2(vSide + yaw * CAR.frontDist, vRef) - car.steer;
   const slipRear  = Math.atan2(vSide - yaw * CAR.rearDist, vRef);
 
-  // Per-car grip, scaled again by the surface the car is on (1 = dry asphalt; less on a
-  // wet line or a dirt shoulder). `driftiness` loosens the rear, but with a DAMPED curve:
-  // a straight divide made a drifty car slide through every normal corner (Tandem S held
-  // 78 deg of slip just turning in). This keeps the character without breaking the basics.
+  // Surface grip affects both axles. Drift tuning only loosens the rear.
   const gripScale = (spec.gripScale ?? 1) * (car.surfaceGrip ?? 1);
-  const driftiness = spec.driftiness ?? 1;
-  const driftGrip = 1 / (1 + (driftiness - 1) * 0.55);  // 1.6 -> x0.74, not x0.63
-
-  let gripR = CAR.gripRear * loadRear * gripScale * driftGrip;
+  let gripR = CAR.gripRear * loadRear * gripScale * rearGripFactor(spec);
   // Handbrake ramps in fast and lets go gently, so a flick rotates and the exit is clean.
   car.hbAmt = damp(car.hbAmt ?? 0, handbrake ? 1 : 0, handbrake ? 14 : 4.5, dt);
   gripR *= 1 - (1 - CAR.handbrakeGrip) * car.hbAmt;
@@ -264,6 +258,12 @@ function integrateVehicle(car, input, dt) {
   if (unwind && input.steer === 0 && !brake && throttle > 0 && yawRate * slipNow < 0) {
     const fade = clamp((CAR.driftEnterSlip - Math.abs(slipNow)) / .12, 0, 1);
     yawRate *= Math.exp(-dt * .85 * unwind * fade);
+  }
+  // Help the rear settle when the driver centres the steering after a slide.
+  // Holding the turn, countersteering and handbrake inputs stay fully manual.
+  if (spec.slideRecovery && car.isPlayer && car.driftState && !handbrake &&
+      !brake && input.steer === 0 && yawRate * slipNow < 0) {
+    yawRate *= Math.exp(-dt * spec.slideRecovery * (1 - car.hbAmt));
   }
   car.yawRate = yawRate;
   car.heading += yawRate * dt;

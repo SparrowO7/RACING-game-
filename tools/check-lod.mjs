@@ -74,7 +74,7 @@ for(const spec of CARS) {
 const {Game}=await import('../js/game.js');
 const game=Object.assign(Object.create(Game.prototype),{
   qualityId:'ultra',scene:new THREE.Scene(),_viewWidth:1600,_viewHeight:900,
-  track:{poseAt:(x,z)=>({x,z,heading:0})}, fastPath:true,
+  track:{poseAt:(x,z)=>({x,z,heading:0})}, renderMode:'fast',
   renderer:{render(){},setScissorTest(){},setViewport(){},setScissor(){}},
   players:[],ais:[],remotes:[],
 });
