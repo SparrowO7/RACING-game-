@@ -21,6 +21,7 @@ export class ChaseCamera {
     this._pos = new THREE.Vector3(0, 5, -12);
     this._look = new THREE.Vector3();
     this.shake = 0;
+    this.shakePhase = 0;
     this.mode = CAMERA_MODES.some(m => m.id === mode) ? mode : 'far';
     const preset = CAMERA_MODES.find(m => m.id === this.mode);
     this._back = preset.back; this._height = preset.height;
@@ -129,9 +130,11 @@ export class ChaseCamera {
     // collision shake
     let shx = 0, shy = 0;
     if (this.shake > 0.001) {
-      shx = (Math.random() - 0.5) * this.shake;
-      shy = (Math.random() - 0.5) * this.shake;
-      this.shake = damp(this.shake, 0, 7, dt);
+      this.shakePhase += dt * 48;
+      const t = this.shakePhase, kick = Math.min(.5, this.shake * this.shake);
+      shx = (.56*Math.sin(t) + .22*Math.sin(1.48*t)) * kick;
+      shy = (.44*Math.cos(.83*t) + .17*Math.sin(1.31*t)) * kick;
+      this.shake = damp(this.shake, 0, 4, dt);
     }
     // Rigid views: seat (cockpit) and bonnet (hood) are locked to the car body.
     const body = car.spec?.body || {};

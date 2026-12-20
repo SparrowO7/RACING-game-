@@ -10,6 +10,8 @@ export class RoadMirror {
     this.camera = new THREE.PerspectiveCamera();
     this.matrix = new THREE.Matrix4();
     this.look = new THREE.Vector3();
+    this.lastRotation = new THREE.Quaternion();
+    this.reused = 12;
     this.up = new THREE.Vector3(0,1,0);
     this.strength = {value:0};
     this.target = new THREE.WebGLRenderTarget(ultra ? 512 : 384, ultra ? 288 : 216);
@@ -62,6 +64,15 @@ export class RoadMirror {
     this.strength.value=amount;
     if(!amount)return;
     const m=this.camera;
+    // The mirror contains static facades only. Reuse the matching VP and texture.
+    if (this.reused < 12 && m.position.x === cam.position.x &&
+        m.position.z === cam.position.z && m.position.y === 2*y-cam.position.y &&
+        this.lastRotation.equals(cam.quaternion) && m.projectionMatrix.equals(cam.projectionMatrix)) {
+      this.reused++;
+      return;
+    }
+    this.reused=0;
+    this.lastRotation.copy(cam.quaternion);
     m.position.copy(cam.position);
     m.position.y=2*y-cam.position.y;
     cam.getWorldDirection(this.look);

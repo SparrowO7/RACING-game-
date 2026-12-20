@@ -1,89 +1,112 @@
-// Lightweight visual effects, all pooled/instanced for performance:
-//  - Particles: billboard sprites reused from a pool (tyre smoke + collision sparks)
-//  - SkidMarks: an InstancedMesh ring buffer of dark quads laid on the ground
-// Nothing is created or destroyed per frame; a soft circle texture is generated once.
-
 import * as THREE from 'three';
 
-function smokeTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const g = c.getContext('2d');
-  const grad = g.createRadialGradient(32, 32, 2, 32, 32, 32);
-  grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(0.4, 'rgba(255,255,255,0.6)');
-  grad.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 64, 64);
-  const tex = new THREE.CanvasTexture(c);
-  return tex;
+// Pack active billboards into two draws, independent of pool size.
+function makeBatch(scene, max, hot) {
+  const geo = new THREE.InstancedBufferGeometry();
+  const disk = new THREE.CircleGeometry(.5, 10);
+  geo.setIndex(disk.index);
+  geo.setAttribute('position', disk.attributes.position);
+  const attr = name => {
+    const a = new THREE.InstancedBufferAttribute(new Float32Array(max*4), 4);
+    geo.setAttribute(name, a.setUsage(THREE.DynamicDrawUsage));
+    return a;
+  };
+  const center = attr('centerSize'), tint = attr('tintAlpha'), motion = attr('motion');
+  const mat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    blending: hot ? THREE.AdditiveBlending : THREE.NormalBlending,
+    vertexShader: `
+      attribute vec4 centerSize, tintAlpha, motion;
+      varying vec2 local;
+      varying vec4 ink;
+      void main(){
+        vec4 p=modelViewMatrix*vec4(centerSize.xyz,1.);
+        local=position.xy*2.;
+        vec2 offset=position.xy;
+        if(motion.w>0.){
+          vec2 v=(mat3(modelViewMatrix)*motion.xyz).xy;
+          vec2 dir=length(v)>.01?normalize(v):vec2(1.,0.);
+          offset=mat2(dir,vec2(-dir.y,dir.x))*vec2(offset.x*1.55,offset.y*.26);
+        }
+        p.xy+=offset*min(centerSize.w,max(0.,-.35*p.z));
+        ink=tintAlpha;
+        ink.a*=smoothstep(.45,2.,-p.z);
+        gl_Position=projectionMatrix*p;
+      }`,
+    fragmentShader: `
+      varying vec2 local;
+      varying vec4 ink;
+      void main(){
+        float a=max(0.,1.-dot(local,local));
+        gl_FragColor=vec4(ink.rgb,ink.a*a*a);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = mesh.visible = false;
+  mesh.renderOrder = hot ? 2 : 1;
+  scene.add(mesh);
+  return {mesh, center, tint, motion, count:0};
 }
 
 export class Particles {
   constructor(scene, max = 90) {
-    this.scene = scene;
-    this.pool = [];
+    this.batches = [makeBatch(scene,max,false), makeBatch(scene,max,true)];
+    this.pool = Array.from({length:max}, () => ({color:new THREE.Color()}));
     this.active = [];
-    const tex = smokeTexture();
-    for (let i = 0; i < max; i++) {
-      const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0, depthWrite: false });
-      const s = new THREE.Sprite(mat);
-      s.visible = false;
-      scene.add(s);
-      this.pool.push(s);
-    }
   }
-
-  emit(x, y, z, o = {}) {
-    const s = this.pool.pop();
+  emit(x,y,z,o={}) {
+    const s=this.pool.pop();
     if (!s) return;
-    s.visible = true;
-    s.position.set(x, y, z);
-    s.material.color.setHex(o.color ?? 0xcccccc);
-    s._base = o.opacity ?? 0.5;
-    s.material.opacity = s._base;
-    s._vx = o.vx ?? 0; s._vy = o.vy ?? 0.6; s._vz = o.vz ?? 0;
-    s._life = o.life ?? 0.7; s._maxLife = s._life;
-    s._scale = o.scale ?? 0.5; s._grow = o.grow ?? 2;
-    s.scale.setScalar(s._scale);
+    s.x=x; s.y=y; s.z=z;
+    s.vx=o.vx??0; s.vy=o.vy??.6; s.vz=o.vz??0;
+    s.life=s.duration=o.life??.7;
+    s.base=o.opacity??.5; s.size=o.scale??.5; s.grow=o.grow??2;
+    s.batch=this.batches[o.kind ? 1 : 0];
+    s.spark=o.kind==='spark';
+    s.color.setHex(o.color??0xcccccc).multiplyScalar(o.kind ? 2 : 1);
     this.active.push(s);
   }
-
   update(dt) {
-    for (let i = this.active.length - 1; i >= 0; i--) {
-      const s = this.active[i];
-      s._life -= dt;
-      if (s._life <= 0) {
-        s.visible = false; s.material.opacity = 0;
-        this.active.splice(i, 1); this.pool.push(s);
+    for (const b of this.batches) b.count=0;
+    for (let i=this.active.length-1;i>=0;i--) {
+      const s=this.active[i];
+      s.life-=dt;
+      if (s.life<=0) {
+        this.active[i]=this.active[this.active.length-1];
+        this.active.pop();
+        this.pool.push(s);
         continue;
       }
-      const k = s._life / s._maxLife;
-      s.material.opacity = s._base * k;
-      s.position.x += s._vx * dt;
-      s.position.y += s._vy * dt;
-      s.position.z += s._vz * dt;
-      s.scale.setScalar(s._scale + (1 - k) * s._grow);
+      if (s.spark) s.vy-=dt*9.8;
+      s.x+=s.vx*dt; s.y+=s.vy*dt; s.z+=s.vz*dt;
+      const k=s.life/s.duration, b=s.batch, j=b.count++;
+      b.center.setXYZW(j,s.x,s.y,s.z,s.size+(1-k)*s.grow);
+      b.tint.setXYZW(j,s.color.r,s.color.g,s.color.b,s.base*k);
+      b.motion.setXYZW(j,s.vx,s.vy,s.vz,s.spark?1:0);
+    }
+    for (const b of this.batches) {
+      b.mesh.geometry.instanceCount=b.count;
+      b.mesh.visible=b.count>0;
+      if (b.count) b.center.needsUpdate=b.tint.needsUpdate=b.motion.needsUpdate=true;
     }
   }
-
   clear() {
-    for (const s of this.active) { s.visible = false; s.material.opacity = 0; this.pool.push(s); }
-    this.active.length = 0;
+    while(this.active.length) this.pool.push(this.active.pop());
+    for (const b of this.batches) b.mesh.visible=false;
   }
-
-  // Release every sprite and its material. Called when the quality preset resizes the
-  // pool, so changing settings does not leak a full set of sprites each time.
   dispose() {
-    for (const s of [...this.active, ...this.pool]) {
-      this.scene.remove(s);
-      s.material.map?.dispose();
-      s.material.dispose();
+    this.clear();
+    for (const {mesh} of this.batches) {
+      mesh.removeFromParent();
+      mesh.geometry.dispose();
+      mesh.material.dispose();
     }
-    this.active.length = 0;
-    this.pool.length = 0;
+    this.pool.length=0;
   }
 }
+
 
 export class SkidMarks {
   constructor(scene, max = 260) {

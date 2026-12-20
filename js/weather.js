@@ -62,7 +62,8 @@ export class Rain {
   // intensity 0..1; fades in/out smoothly in update().
   setIntensity(v) { this.target = v; }
 
-  update(dt) {
+  update(dt, speed = 0) {
+    this.uniforms.uLen.value = .9 + 1.45 * Math.min(1, speed / 70);
     const u = this.uniforms.uOpacity;
     u.value += (this.target - u.value) * Math.min(1, dt * 1.5);
     this.mesh.visible = u.value > 0.01;

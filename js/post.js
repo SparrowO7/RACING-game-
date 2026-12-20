@@ -21,6 +21,7 @@ const CINEMATIC = {
     uGlowGain: { value: 0 },
     uNight: { value: 0 },
     uBay: { value: 0 },
+    uLines: { value: 0 }, uHit: { value: 0 }, uBoost: { value: 0 },
     uRes: { value: null },
   },
   vertexShader: /* glsl */`
@@ -28,7 +29,7 @@ const CINEMATIC = {
     void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: /* glsl */`
     uniform sampler2D tDiffuse, tGlow, tWideGlow;
-    uniform float uTime, uSpeed, uGlowGain, uNight, uBay;
+    uniform float uTime, uSpeed, uGlowGain, uNight, uBay, uLines, uHit, uBoost;
     uniform vec2 uRes;
     varying vec2 vUv;
     void main() {
@@ -54,6 +55,14 @@ const CINEMATIC = {
       // vignette tightens a little with speed
       float v = 1.0 - smoothstep(0.28, 0.9, r * (1.0 + 0.2 * uSpeed));
       col *= mix(0.58, 1.0, v);
+      col += (1.-v)*(uHit*vec3(.095,.028,.012)+uBoost*vec3(.01,.07,.1));
+      if (uLines>0. && r>.34) {
+        vec2 d=vUv-.5;
+        float ray=atan(d.y,d.x)*37.;
+        float trail=fract(r*3.-uTime*2.7+sin(floor(ray)*137.));
+        float line=1.-smoothstep(.0,.09,abs(fract(ray)-.5));
+        col+=vec3(.45,.83,1.)*uLines*line*trail*trail*smoothstep(.34,.68,r)*.31;
+      }
       #ifdef MIXED
       col = mix(gl_FragColor.rgb, col, 0.5);
       #else
@@ -229,7 +238,10 @@ export async function createBloom(renderer, scene, opts = {}) {
       if (cinematic) u.uRes.value.set(w * pr, h * pr);
     },
     setNight(n,bay=false) {
-      if(u) u.uBay.value=bay?n:0;
+      if(u) {
+        u.uBay.value=bay?n:0;
+        u.uLines.value=u.uHit.value=u.uBoost.value=0;
+      }
       bloom.strength = 0.2 + 0.4 * n + (cinematic ? 0.12 * n : 0);
       bloom.radius = 0.35 + 0.15 * n;
       bloom.threshold = 1.0 - 0.12 * n;
@@ -246,9 +258,15 @@ export async function createBloom(renderer, scene, opts = {}) {
     },
     // 0..1 speed factor for the Ultra vignette.
     setSpeed(s) { speed = s; },
+    setLines(s) { if (u) u.uLines.value=s; },
+    pulse(kind,level) {
+      if (u) (kind==='hit'?u.uHit:u.uBoost).value=level;
+    },
     render(camera, dt = 1 / 60, probe) {
       renderPass.camera = camera;
       if (cinematic) {
+        u.uHit.value *= Math.exp(-dt*10);
+        u.uBoost.value *= Math.exp(-dt*6);
         u.uTime.value = (u.uTime.value + dt) % 100;
         u.uSpeed.value += (speed - u.uSpeed.value) * Math.min(1, dt * 4);
       }

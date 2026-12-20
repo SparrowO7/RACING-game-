@@ -189,7 +189,7 @@ export class Game {
     this._loop = this._loop.bind(this);
 
     const params = new URLSearchParams(window.location.search);
-    this.compactGlow = params.get('glow') === 'compact';
+    this.compactGlow = params.get('glow') !== 'wide';
     if (params.get('gpu') === '1') {
       this.gpuMeter = createGpuMeter(this.renderer);
       this.showFps = true;
@@ -686,8 +686,8 @@ export class Game {
     // Settings preview is visual only; no race/AI/physics advances while paused.
     const cameraDt = this.isSuspended() ? raw : raw * this._timeScale;
     for (const p of this.players) p.camera.update(p.car, cameraDt, p.car.nosActive && !this.isSuspended(), this._isFinished(p.car));
-    this.rain?.update(cameraDt);
-    this._render();
+    this.rain?.update(cameraDt, this.mode === "free" ? Math.abs(this.players[0]?.car.speed || 0) : 0);
+    this._render(cameraDt);
     const suspended = this.isSuspended();
     this.soundscape?.update({
       district: this.track?.district ?? MAPS[this.mapIndex].district,
@@ -756,7 +756,7 @@ export class Game {
 
       for (const p of this.players) {
         const car = p.car;
-        if (car.nosActive && !car._wasNos) { this.audio.nos(); p.camera.addShake(0.18); haptic('nos'); }
+        if (car.nosActive && !car._wasNos) { this.audio.nos(); if (this.mode === 'free') this.bloom?.pulse?.('boost',1); p.camera.addShake(0.18); haptic('nos'); }
         car._wasNos = car.nosActive;
         car._hitCd = Math.max(0, car._hitCd - dt);
       }
@@ -846,16 +846,16 @@ export class Game {
     if (car.nosActive) {
       for (const side of [-0.4, 0.4]) {
         this.particles.emit(car.position.x - fx * 2.4 + rx * side, car.position.y + 0.35, car.position.z - fz * 2.4 + rz * side, {
-          color: 0x66ccff, opacity: 0.8, life: 0.2, scale: 0.3, grow: 0.7,
+          kind: 'boost', color: 0x66ccff, opacity: 0.8, life: 0.2, scale: 0.3, grow: 0.7,
           vx: -fx * 7, vy: 0.5, vz: -fz * 7,
         });
         // white-hot core and a longer violet afterglow trail
         this.particles.emit(car.position.x - fx * 2.3 + rx * side, car.position.y + 0.33, car.position.z - fz * 2.3 + rz * side, {
-          color: 0xeef8ff, opacity: 0.95, life: 0.08, scale: 0.18, grow: 0.4,
+          kind: 'boost', color: 0xeef8ff, opacity: 0.95, life: 0.08, scale: 0.18, grow: 0.4,
           vx: -fx * 9, vy: 0.2, vz: -fz * 9,
         });
         if (Math.random() < 0.5) this.particles.emit(car.position.x - fx * 2.6 + rx * side, car.position.y + 0.4, car.position.z - fz * 2.6 + rz * side, {
-          color: 0xb066ff, opacity: 0.28, life: 0.35, scale: 0.22, grow: 0.9,
+          kind: 'boost', color: 0xb066ff, opacity: 0.28, life: 0.35, scale: 0.22, grow: 0.9,
           vx: -fx * 3 + (Math.random() - 0.5), vy: 0.7, vz: -fz * 3 + (Math.random() - 0.5),
         });
       }
@@ -872,7 +872,7 @@ export class Game {
     const spread = 5 + 5 * strength;
     for (let i = 0; i < count; i++) {
       this.particles.emit(x, height + 0.6, z, {
-        color: 0xff8a3d, opacity: 0.9, life: 0.4, scale: 0.22, grow: 0.5,
+        kind: 'spark', color: 0xff8a3d, opacity: 0.9, life: 0.4, scale: 0.22, grow: 0.5,
         vx: (Math.random() - 0.5) * spread, vy: 1 + Math.random() * 3, vz: (Math.random() - 0.5) * spread,
       });
     }
@@ -916,6 +916,7 @@ export class Game {
         p.camera.addShake(Math.min(0.6, wallHit / 40));
         this._sparks(car);
         if (car._hitCd <= 0) {
+          if (this.mode === 'free') this.bloom?.pulse?.('hit', Math.min(1,wallHit/25));
           this.audio.collision(Math.min(wallHit / 30, 1));
           haptic('crash', wallHit / 30);
           car._hitCd = 0.3;
@@ -1016,7 +1017,9 @@ export class Game {
       const nos = !!(p1 && p1.car.nosActive);
       const spd = Math.max(nos ? 0.85 : 0, Math.min(1, (sp - 140) / 120));
       if (Math.abs(spd - (this._spdFx ?? -1)) > 0.02) { this._spdFx = spd; this.dom.speedLines.style?.setProperty?.('--spd', spd.toFixed(2)); }
-      this.dom.speedLines.classList.toggle('show', sp > 170 || nos);
+      const shaderLines = this.mode === 'free' && this.bloom?.cinematic;
+      if (shaderLines) this.bloom.setLines(sp > 170 || nos ? spd : 0);
+      this.dom.speedLines.classList.toggle('show', !shaderLines && (sp > 170 || nos));
       this.dom.speedLines.classList.toggle('nos', nos);
     }
     if (this.bloom?.cinematic) {
@@ -1326,7 +1329,7 @@ export class Game {
     this._carEffects(car, dt);
   }
 
-  _render() {
+  _render(dt) {
     const w = this._viewWidth ?? innerWidth, h = this._viewHeight ?? innerHeight, r = this.renderer;
     const split = this.mode === 'coop' && this.players.length === 2;
     const post = !split && this.bloom;
@@ -1344,7 +1347,7 @@ export class Game {
         if (this.mirror && this.wetStrength) probe?.section('mirror');
         this.mirror?.capture(r, p.camera.cam, p.car.position.y, split ? 0 : this.wetStrength);
         probe?.section(post && !post.cinematic && !post.mixed ? 'scene+post' : 'scene');
-        if (post) post.render(p.camera.cam, undefined, probe);
+        if (post) post.render(p.camera.cam, dt, probe);
         else r.render(this.scene, p.camera.cam);
       }
       finally { probe?.end(); p.car.group.visible = visible; }

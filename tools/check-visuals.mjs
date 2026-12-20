@@ -1,4 +1,5 @@
 // Geometry/lifecycle smoke checks. Canvas is stubbed: this does NOT validate pixels.
+import { Particles } from '../js/effects.js';
 import { usesClassicBody } from '../js/vehicle-design.js';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -212,4 +213,24 @@ console.log('Visual geometry smoke checks passed (GPU rendering requires a brows
   assert(traffic.pool.every(s=>s.car._disposed));
   console.log('PASS traffic detail blends, coverage, culling and disposal');
   console.log('PASS Prism Bay streets, traffic, spawn, collision and reset');
+}
+
+{
+  const scene = new THREE.Scene();
+  const fx = new Particles(scene, 4);
+  for (const kind of [undefined, 'boost', 'spark', undefined, 'spark']) {
+    fx.emit(1,2,3,{kind, life: kind ? 1 : .1});
+  }
+  fx.update(.05);
+  assert.deepEqual(scene.children.map(m => m.geometry.instanceCount), [2,2]);
+  fx.update(.1);
+  assert.deepEqual(scene.children.map(m => m.visible), [false,true]);
+  fx.clear();
+  assert(scene.children.every(m => !m.visible));
+  for (let i=0; i<4; i++) fx.emit(0,0,0);
+  fx.update(.01);
+  assert.equal(scene.children[0].geometry.instanceCount,4);
+  fx.dispose();
+  assert.equal(scene.children.length,0);
+  console.log('PASS smoke and spark batching, expiry, reuse and disposal');
 }
