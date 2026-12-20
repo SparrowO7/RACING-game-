@@ -7,8 +7,11 @@
 // Most-Wanted radar, the ESC menu, procedural audio and the particle/skid effects.
 
 import * as THREE from 'three';
+import { createGpuMeter } from './gpu-meter.js';
+import { RoadMirror } from './road-mirror.js';
 import { hostContacts, receiveContacts, acceptState, motion } from './net-contacts.js';
 import { World } from './world.js';
+import { FreeCity } from './free-city.js';
 import { Track } from './track.js';
 import { Car } from './car.js';
 import { setHeroBody } from './hero-body.js';
@@ -119,7 +122,7 @@ export class Game {
     this.paused = false;
     this.inMainMenu = false;
     this.portraitBlocked = false;
-    this.cameraMode = 'far';
+    this.cameraMode = 'close';
     try {
       const saved = sessionStorage.getItem('nsr-camera-mode');
       if (CAMERA_MODES.some(m => m.id === saved)) this.cameraMode = saved;
@@ -185,8 +188,19 @@ export class Game {
     this.clock = new THREE.Clock();
     this._loop = this._loop.bind(this);
 
-    const circuit = new URLSearchParams(window.location.search).get('circuit');
+    const params = new URLSearchParams(window.location.search);
+    this.compactGlow = params.get('glow') === 'compact';
+    if (params.get('gpu') === '1') {
+      this.gpuMeter = createGpuMeter(this.renderer);
+      this.showFps = true;
+      this.ui.meter.hidden = false;
+    }
+    const circuit = params.get('circuit');
+    const previewTime = params.get('time');
+    if (TIMES.some(t => t.id === previewTime)) { this.timeAuto = false; this.timeId = previewTime; }
     const startMap = MAPS.findIndex(m => m.name.toLowerCase().replaceAll(' ', '-') === circuit);
+    if (circuit === 'prism-bay') this.mode = 'free';
+    if (this.mode === 'free' && params.get('bay') === 'max') this._bayProfile(true);
     this.loadMap(Math.max(0, startMap));
     this._syncBloom();
   }
@@ -203,10 +217,10 @@ export class Game {
     this.bloom?.dispose();
     this.bloom = null;
     if (!key) return;
-    createBloom(this.renderer, this.scene, { cinematic, mixed }).then((b) => {
+    createBloom(this.renderer, this.scene, { cinematic, mixed, compactGlow: this.compactGlow }).then((b) => {
       if (token !== this._bloomToken) { b.dispose(); return; }
       this.bloom = b;
-      b.setNight(timeById(this.timeId).nightLevel);
+      b.setNight(timeById(this.timeId).nightLevel,!!this.track?.free);
       this._resize();
     }).catch((e) => {
       if (token !== this._bloomToken) return;
@@ -220,6 +234,7 @@ export class Game {
   _mk(specId, style, idxOffset, lateral, isPlayer) {
     const car = new Car({ spec: carById(specId), style });
     car.isPlayer = isPlayer;
+    if(isPlayer && this.track?.free) this.track.fitBayCar(car);
     // Local drivers keep their Blender models at every distance and quality.
     if (isPlayer) setHeroBody(car, true);
     else prepareRival(car, qualityById(this.qualityId));
@@ -258,6 +273,10 @@ export class Game {
         if (mine) this.players.push({car:vehicle,control:p1Control,camera:new ChaseCamera(1,this.cameraMode)});
         else this.remotes.push({slot,car:vehicle,buf:[]});
       });
+      this.dom.hud.classList.remove('coop');
+    } else if (this.mode === 'free') {
+      const car=this._mk(this.p1Car,this.p1Style,0,0,true);
+      this.players.push({car,control:p1Control,camera:new ChaseCamera(1,this.cameraMode)});
       this.dom.hud.classList.remove('coop');
     } else if (this.mode === 'coop') {
       const c1 = this._mk(this.p1Car, this.p1Style, 0, -5, true);
@@ -317,7 +336,12 @@ export class Game {
     this.race.setup(this.track, this.totalLaps, cars);
     for (const p of this.players) p.chain = this.track.drift ? new DriftChain() : null;
     this.recordKey = MAPS[this.mapIndex].recordKey ?? this.track.name;
-    this.bestLap = loadBest(this.recordKey);
+    this.bestLap = this.track.free ? 0 : loadBest(this.recordKey);
+    if (this.track.free) {
+      this.race.phase='racing';
+      this.race.countdown=0;
+      this.track.traffic.reset();
+    }
     this._newRecord = false;
     this._flashLap('');
     this._finishShown = false;
@@ -327,16 +351,47 @@ export class Game {
   }
 
   // ---------- public actions (used by UI) ----------
+  // Keep the Free Drive override out of global preferences. Restore before
+  // building any circuit, including the circuit picker and online starts.
+  _bayProfile(max) {
+    if (!!this.bayOriginal === max) return false;
+    const profile = max ? { qualityId:'ultra', renderMode:'full', resolution:100 } : this.bayOriginal;
+    const { qualityId, renderMode, resolution } = this;
+    this.bayOriginal = max ? {qualityId, renderMode, resolution} : null;
+    this.renderMode = profile.renderMode;
+    this.resolution = profile.resolution;
+    const rebuild = qualityId !== profile.qualityId;
+    if (rebuild) this._configureQuality(profile.qualityId);
+    this.renderer.shadowMap.enabled = qualityById(this.qualityId).shadows && this.renderMode === 'full';
+    this._syncBloom();
+    this._resetSample();
+    return rebuild;
+  }
+
+  driveBay(max) {
+    if (this.net?.active || this.mode==='online') return;
+    const rebuild = this._bayProfile(max);
+    if (this.mode !== 'free') this.setGameMode('free');
+    else if (rebuild) this.loadMap(this.mapIndex);
+    else { this._resize(); this.ui?.refresh(); }
+  }
+
   loadMap(i) {
+    if (this.bayOriginal && this.mode !== 'free') this._bayProfile(false);
     this.mapIndex = i;
-    const m = MAPS[i];
+    const free=this.mode==='free';
+    this.dom.hud.classList.toggle('free-drive',free);
+    const m = MAPS[free ? 0 : i];
     if (this.track) { this.scene.remove(this.track.group); this.track.dispose(); }
-    this.track = new Track({
-      rx: m.rx, rz: m.rz, width: m.width, shape: m.shape, name: m.name, accent: m.accent, elev: m.elev,
+    this.track = free ? new FreeCity(qualityById(this.qualityId)) : new Track({
+      rx: m.rx, rz: m.rz, width: m.width, shape: m.shape, name: m.name, district: m.district, accent: m.accent, elev: m.elev,
       lampStep: qualityById(this.qualityId).lampStep, shortcuts: m.shortcuts, drift: m.drift, flyovers: m.flyovers,
     });
     this.scene.add(this.track.group);
+    this.mirror?.dispose();
     this.world.buildCity(this.track, m);
+    this.mirror = ['high','ultra'].includes(this.qualityId) && m.district !== 'canyon'
+      ? new RoadMirror(this.world.cityGroup, this.track, this.qualityId === 'ultra') : null;
     this._applyTime();
     this.totalLaps = this.lapsOverride ?? m.laps;
     this.minimap.setTrack(this.track);
@@ -352,11 +407,23 @@ export class Game {
   _applyTime() {
     const preset = timeById(this.timeId);
     const ultra = !!qualityById(this.qualityId).ultra;
-    this.world.applyTime(preset, MAPS[this.mapIndex], this.renderer, ultra);
+    this.world.applyTime(preset, MAPS[this.track?.free ? 0 : this.mapIndex], this.renderer, ultra);
     const wet = ultra && preset.nightLevel > 0.3;
-    this.track?.setNightLevel(preset.nightLevel, wet);
+    this.wetStrength = preset.id === 'night' ? .86 : preset.id === 'dusk' ? .36 : 0;
+    this.track?.setNightLevel(preset.nightLevel, wet || (!!this.mirror && this.wetStrength > 0));
     this.rain?.setIntensity(wet ? 1 : 0);
-    this.bloom?.setNight(preset.nightLevel);
+    this.bloom?.setNight(preset.nightLevel,!!this.track?.free);
+    if(this.track?.free){
+      if(preset.id==='night'){
+        this.scene.fog.color.setHex(0x354764);
+        this.scene.fog.near=18;
+        this.scene.fog.far*=.84;
+        this.world.hemi.intensity*=1.18;
+      }
+      this.track._raining=wet;
+      this.wetStrength*=.89;
+      for(const p of this.players)if(p.car.bayRain)p.car.bayRain.value=wet?1:0;
+    }
     for (const p of this.players) p.car.nightLevel = preset.nightLevel;
     for (const a of this.ais) a.car.nightLevel = preset.nightLevel;
     for (const r of this.remotes || []) r.car.nightLevel = preset.nightLevel;
@@ -380,6 +447,13 @@ export class Game {
   // scenery density and the effect pools are baked at build time, so those are rebuilt.
   setQuality(id) {
     if (!QUALITY_LIST.some((q) => q.id === id)) return;
+    this._configureQuality(id);
+    this.loadMap(this.mapIndex);
+    this._syncBloom();
+    this._resize();
+  }
+
+  _configureQuality(id) {
     this.qualityId = id;
     this._resetSample();
     const q = qualityById(id);
@@ -392,9 +466,6 @@ export class Game {
     this.particles = new Particles(this.scene, q.particles);
     this.skids = new SkidMarks(this.scene, q.skidMarks);
 
-    this.loadMap(this.mapIndex);   // rebuilds scenery and the track's lamp density
-    this._syncBloom();
-    this._resize();
   }
 
   setTimeOfDay(id) {
@@ -416,7 +487,9 @@ export class Game {
   setGameMode(mode) {
     if (mode === this.mode) return;
     if (this.mode === 'online' && mode !== 'online' && this.net.active) { this._leaving = true; this.net.close(); this._leaving = false; this.netStatus = ''; }
+    const changeCity = this.mode === 'free' || mode === 'free';
     this.mode = mode;
+    if (changeCity) return this.loadMap(this.mapIndex);
     this._spawnCars();
     this._setupRace();
     this._resize();
@@ -541,7 +614,7 @@ export class Game {
   }
 
   start() { this.renderer.setAnimationLoop(this._loop); }
-  stop() { this.renderer.setAnimationLoop(null); }
+  stop() { this.renderer.setAnimationLoop(null); this.gpuMeter?.reset(); }
 
   setResolution(percent) {
     if (!RESOLUTION_STEPS.includes(percent) || this.resolution === percent) return;
@@ -581,7 +654,8 @@ export class Game {
     this._frames=this._elapsed=0;
     const canvas=this.renderer.domElement;
     const label=Math.round(fps)+' FPS  ·  '+canvas.width+'×'+canvas.height+'  ·  '+this.renderMode.toUpperCase();
-    this.ui.meter.textContent=label;
+    const glow = this.bloom?.compact && !this.bloom.mixed ? ' · COMPACT GLOW' : '';
+    this.ui.meter.textContent=label + glow + (this.mode !== 'coop' && this.gpuMeter ? this.gpuMeter.label() : '');
     this.ui.lastRate.textContent=label;
   }
 
@@ -597,7 +671,18 @@ export class Game {
     if (this.input.justPressed('KeyV')) this.setCameraMode(ChaseCamera.nextMode(this.cameraMode));
     if (this.input.justPressed('KeyG')) this.setGearbox(this.gearSettings.autoShift ? 'manual' : 'auto');
 
-    if (!this.isSuspended()) this._update(raw);
+    // Keep menu input responsive, but avoid drawing the paused backdrop at monitor rate.
+    if (this.isSuspended()) {
+      if (this._previewDt != null) {
+        this._previewDt += frameDt;
+        if (document.hidden || this._previewDt < 1 / 12) return;
+        raw = Math.min(this._previewDt, 0.1);
+      }
+      this._previewDt = 0;
+    } else {
+      this._previewDt = null;
+      this._update(raw);
+    }
     // Settings preview is visual only; no race/AI/physics advances while paused.
     const cameraDt = this.isSuspended() ? raw : raw * this._timeScale;
     for (const p of this.players) p.camera.update(p.car, cameraDt, p.car.nosActive && !this.isSuspended(), this._isFinished(p.car));
@@ -605,7 +690,7 @@ export class Game {
     this._render();
     const suspended = this.isSuspended();
     this.soundscape?.update({
-      district: MAPS[this.mapIndex].district,
+      district: this.track?.district ?? MAPS[this.mapIndex].district,
       time: this.timeId,
       racing: !suspended && this.race.phase === 'racing',
       speed: suspended ? 0 : this.players[0]?.car.speedKmh,
@@ -617,7 +702,7 @@ export class Game {
     // --- speedbreaker: hold to slow the whole simulation, drains its own meter ---
     const p0 = this.players[0];
     let wantSlow = false;
-    if (p0 && this.mode === 'single' && this.race.phase === 'racing') {
+    if (p0 && (this.mode === 'single' || this.mode === 'free') && this.race.phase === 'racing') {
       wantSlow = p0.control.slowmo && p0.car.sb > 1;
     }
     if (p0) {
@@ -631,7 +716,8 @@ export class Game {
       // Align the green light on the monotonic clock even across loading hitches.
       this.race.countdown=Math.min(3,(this.greenAt-performance.now())/1000);
       if (this.race.countdown<=0) this.race.phase='racing';
-    } else this.race.update(dt);
+    } else if (this.mode === 'free') this.race.time += dt;
+    else this.race.update(dt);
     this._raceAudioCues();
     const racing = this.race.phase === 'racing';
 
@@ -679,7 +765,7 @@ export class Game {
       for (const a of this.ais) { a.car.syncVisuals(dt); this._carEffects(a.car, dt); }
       for (const p of this.players) {
         p.chain?.update(p.car, dt);
-        p.car.syncVisuals(dt);
+        p.car.syncVisuals(dt, this.track);
         this._carEffects(p.car, dt);
       }
     }
@@ -818,12 +904,13 @@ export class Game {
       stepVehicle(p.car, p.control, h);
     }
 
+    this.track.traffic?.advance(h);
     this._resolveContacts(h);
 
     for (const a of this.ais) this.track.constrain(a.car);
     for (const p of this.players) {
       const car = p.car;
-      const wallHit = this.track.constrain(car);
+      const wallHit = Math.max(this.track.traffic?.contact(car) || 0, this.track.constrain(car));
       if (wallHit > 7) {
         p.chain?.end();
         p.camera.addShake(Math.min(0.6, wallHit / 40));
@@ -869,16 +956,20 @@ export class Game {
   _updateHud() {
     const p1 = this.players[0];
     if (p1) {
-      this.dom.p1speed.textContent = Math.round(p1.car.speedKmh);
-      this.dom.p1gear.textContent = 'G' + (p1.car.gear + 1) + (p1.control?.autoShift !== false ? ' A' : ' M');
+      if(this.track?.free){
+        const rev=Math.min(1,p1.car.rpm/8000);
+        this.dom.p1box.style.setProperty('--rev',Math.round(rev*264)+'deg');
+      }
+      setReadout(this.dom.p1speed, Math.round(p1.car.speedKmh));
+      setReadout(this.dom.p1gear, 'G' + (p1.car.gear + 1) + (p1.control?.autoShift !== false ? ' A' : ' M'));
       this._shiftPrompt(this.dom.p1shift, p1.car, p1.control);
       this.dom.p1nos.style.width = p1.car.nos + '%';
       this.dom.p1box.classList.toggle('nos-active', p1.car.nosActive);
     }
     if (this.mode === 'coop' && this.players[1]) {
       const p2 = this.players[1];
-      this.dom.p2speed.textContent = Math.round(p2.car.speedKmh);
-      this.dom.p2gear.textContent = 'G' + (p2.car.gear + 1) + (p2.control?.autoShift !== false ? ' A' : ' M');
+      setReadout(this.dom.p2speed, Math.round(p2.car.speedKmh));
+      setReadout(this.dom.p2gear, 'G' + (p2.car.gear + 1) + (p2.control?.autoShift !== false ? ' A' : ' M'));
       this._shiftPrompt(this.dom.p2shift, p2.car, p2.control);
       this.dom.p2nos.style.width = p2.car.nos + '%';
       this.dom.p2box.classList.toggle('nos-active', p2.car.nosActive);
@@ -887,10 +978,10 @@ export class Game {
     if (p1) {
       const e = this.race.entryOf(p1.car);
       if (e) {
-        this.dom.lap.textContent = Math.min(e.lap + 1, this.totalLaps);
-        this.dom.laps.textContent = this.totalLaps;
-        this.dom.pos.textContent = this.race.positionOf(p1.car);
-        this.dom.cars.textContent = this.race.entries.length;
+        setReadout(this.dom.lap, Math.min(e.lap + 1, this.totalLaps));
+        setReadout(this.dom.laps, this.totalLaps);
+        setReadout(this.dom.pos, this.race.positionOf(p1.car));
+        setReadout(this.dom.cars, this.race.entries.length);
       }
       // drift readout
       const chain = p1.chain;
@@ -901,11 +992,11 @@ export class Game {
         : 'DRIFT  ' + Math.round(p1.car.driftScore);
       // radar
       if (this.mode !== 'coop') {
-        const accent = '#' + MAPS[this.mapIndex].accent.toString(16).padStart(6, '0');
+        const accent = '#' + (this.track?.free ? 0x55e4ed : MAPS[this.mapIndex].accent).toString(16).padStart(6, '0');
         this.minimap.draw(p1.car, this._allCars(), accent);
       }
     }
-    this.dom.time.textContent = formatTime(this.race.time);
+    setReadout(this.dom.time, formatTime(this.race.time));
     const best = document.getElementById('best');
     if (best) best.textContent = this.bestLap ? formatTime(this.bestLap) : '--:--';
 
@@ -1002,6 +1093,7 @@ export class Game {
     if (code!==undefined && !/^[A-Z0-9]{5}$/.test(code)) {
       this.netStatus='Enter a five-character room code.'; this.ui.refresh(); return;
     }
+    if (this.mode==='free') this.setGameMode('single');
     const attempt=this.connecting={};
     this.netStatus=code?'Joining room…':'Creating room…'; this.ui.refresh();
     try {
@@ -1240,15 +1332,22 @@ export class Game {
     const post = !split && this.bloom;
     const renderPlayer = (p) => {
       const eye = p.camera.cam.position;
+      this.track?.updateStreet?.(eye,this.track.traffic.time);
+      this.track?.traffic?.draw(eye,this.scene.fog?.far ?? p.camera.cam.far,p.camera.cam);
       for (const a of this.ais) updateRival(a.car, eye);
       for (const r of this.remotes) updateRival(r.car, eye);
       const visible = p.car.group.visible;
       if (p.camera.hideCarBody) p.car.group.visible = false;
+      const probe = !split && this.showFps && !this.isSuspended() ?
+        this.gpuMeter?.begin([this.mode,this.mapIndex,this.qualityId,this.renderMode,this.timeId,w,h].join('/')) : undefined;
       try {
-        if (post) post.render(p.camera.cam);
+        if (this.mirror && this.wetStrength) probe?.section('mirror');
+        this.mirror?.capture(r, p.camera.cam, p.car.position.y, split ? 0 : this.wetStrength);
+        probe?.section(post && !post.cinematic && !post.mixed ? 'scene+post' : 'scene');
+        if (post) post.render(p.camera.cam, undefined, probe);
         else r.render(this.scene, p.camera.cam);
       }
-      finally { p.car.group.visible = visible; }
+      finally { probe?.end(); p.car.group.visible = visible; }
     };
     if (this.mode === 'coop' && this.players.length === 2) {
       r.setScissorTest(true);
@@ -1262,4 +1361,9 @@ export class Game {
       renderPlayer(this.players[0]);
     }
   }
+}
+
+function setReadout(el, value) {
+  const next = String(value);
+  if (el.textContent !== next) el.textContent = next;
 }

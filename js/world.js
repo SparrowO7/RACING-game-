@@ -8,6 +8,7 @@
 // irregular, splined circuits.
 
 import * as THREE from 'three';
+import { addArcades } from './arcades.js';
 import { skyTextureFor, timeById, DEFAULT_TIME, registerGlow, applyGlow } from './timeofday.js';
 import { qualityById } from './quality.js';
 import { buildDistrict } from './scenery.js';
@@ -244,6 +245,11 @@ export class World {
     this.scene.fog.color.setHex(preset.fog.color);
     this.scene.fog.near = preset.fog.near * .48;
     this.scene.fog.far = preset.fog.far * this.q.fogScale;
+    if (theme.district === 'downtown' && preset.id === 'night') {
+      this.scene.fog.color.setHex(0x273354);
+      this.scene.fog.near = 32;
+      this.scene.fog.far = 310*this.q.fogScale;
+    }
     this.scene.background.setHex(preset.fog.color);
 
     this.hemi.color.setHex(preset.hemi.sky);
@@ -349,6 +355,10 @@ export class World {
     this.track = track;
     this.clearance = track.width / 2 + 10; // nothing solid closer than this to the road
 
+    if (track.free) {
+      track.skyline(this);
+      this._skyline(group, track);
+    } else {
     if (!['canyon', 'airport'].includes(theme.district)) this._trees(group, track, theme);
     this._billboards(group, track, accent);
     if (!['canyon', 'airport'].includes(theme.district)) this._towers(group, track, theme);
@@ -356,7 +366,9 @@ export class World {
     if (theme.district !== 'canyon') this._skyline(group, track);
     buildDistrict(group, track, theme, this.q, this._cityGlows);
     if (this.q.ultra) buildUltraDressing(group, track, theme, this._cityGlows);
+    }
     this._finishTowers(group);
+    addArcades(group,track,theme,this.q);
     this._flushBatches(group);
 
     // Only reorder opaque scenery. Transparent lights retain their blending order.
@@ -508,6 +520,7 @@ export class World {
       geo.setIndex(idx);
       geo.computeVertexNormals();
       const mesh = new THREE.Mesh(geo, WINDOW_MATS[i]);
+      mesh.userData.reflectCity = true;
       mesh.castShadow = mesh.receiveShadow = true;
       group.add(mesh);
     });

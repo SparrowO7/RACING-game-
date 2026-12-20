@@ -72,6 +72,31 @@ for (const spec of [...CARS, DEFAULT_SPEC]) for (const wheel of WHEELS) {
   car.fwdSpeed = 20; car.steer = 0.3; car.syncVisuals(0.1);
   assert(car._wheels.every(w => w.rotation.x !== 0));
   assert(car._frontPivots.every(p => p.rotation.y === 0.3));
+  // Brake/turn on a grade. The body dives but the wheels stay on the road.
+  car._slope = .08;
+  car.longAccel = -15; car.yawRate = .6;
+  for (let i=0; i<12; i++) car.syncVisuals(1/24);
+  assert(car._pitch > .015 && car._roll > 0);
+  if (car._gear) {
+    const onRoad = new THREE.Matrix4().makeRotationX(-car._slope);
+    car.group.updateMatrixWorld(true);
+    assert(car._gear.matrixWorld.elements.every((v,i)=>Math.abs(v-onRoad.elements[i])<1e-6));
+  }
+  if (car._gear) {
+    car._slope = 0;
+    const ridge = { heights: [0], _lastIdx: new Map([[car,0]]), heightAt: (_,x,z)=>({h:x>0 && z>0 ? .04 : 0}) };
+    car.syncVisuals(.02,ridge);
+    assert(car._heave > 0);
+    assert.equal(car._wheels.filter(w=>w.parent.position.y>car._wheelR+.03).length,1);
+    car.group.updateMatrixWorld(true);
+    assert(car._gear.getWorldPosition(new THREE.Vector3()).length()<1e-6);
+  }
+  car.longAccel = 9; car.yawRate = 0;
+  for (let i=0; i<60; i++) car.syncVisuals(1/60);
+  assert(car._pitch < 0 && Math.abs(car._roll)<.001);
+  car.reset();
+  assert.equal(car._pitch,0);
+  assert.equal(car.body.position.y,0);
   const meshes = checkGeometry(car.group);
   assert(meshes <= MESH_BUDGET, `car draw budget exceeded: ${meshes}`);
   let triangles = 0;
@@ -97,3 +122,94 @@ for (const quality of ['low', 'medium', 'high']) {
   assert.equal(scene.children.filter(c => c === world.cityGroup).length, 1);
 }
 console.log('Visual geometry smoke checks passed (GPU rendering requires a browser).');
+
+// Free drive has no ordered racing line. Check every avenue and a full traffic cycle.
+{
+  const {FreeCity}=await import('../js/free-city.js');
+  const city=new FreeCity();
+  const scene=new THREE.Scene(), world=new World(scene,'high');
+  world.buildCity(city,MAPS[0]);
+  const sign=city.group.getObjectByName('Neon Sparrow');
+  assert.ok(sign);
+  let tris=0,calls=0;
+  sign.traverse(o=>{
+    assert.ok(!o.isLight && !o.castShadow);
+    if(!o.isMesh)return;
+    assert.ok(o.material.isMeshBasicMaterial);
+    calls++;
+    tris+=(o.geometry.index?.count??o.geometry.attributes.position.count)/3;
+  });
+  assert.ok(tris<2000 && calls===2);
+  console.log('PASS Neon Sparrow including rings',tris,'triangles',calls,'draws');
+  assert.equal(city.streets.length,10);
+  assert.equal(city.traffic.cars.length,60);
+  const car={position:new THREE.Vector3(),vel:new THREE.Vector3()};
+  for(const [start,end] of city.streets){
+    for(let i=0;i<=576;i++){
+      car.position.set(start.x+(end.x-start.x)*i/576,0,start.z+(end.z-start.z)*i/576);
+      const original=car.position.clone();
+      city.constrain(car);
+      assert(car.position.equals(original));
+    }
+  }
+  car.position.set(13,0,60);car.vel.x=20;
+  assert.equal(city.constrain(car),20);
+  assert(car.position.x<12);
+  const spawn=city.poseAt();
+  city.updateStreet(spawn,0);
+  for(const item of city.props){
+    const margin={tree:1.3,park:1.15,market:1.1}[item.kind];
+    assert.ok(city.distanceTo(item.x,item.z)>13+margin,item.kind+' overlaps the avenue');
+    assert.ok(item.matrix.elements.every(Number.isFinite));
+  }
+  const cars=city.traffic.cars;
+  for(let k=0;k<840;k++){
+    city.traffic.advance(.1);
+    for(let i=0;i<cars.length;i++){
+      const p=cars[i].position;
+      assert(city.distanceTo(p.x,p.z)<5);
+      assert(Math.hypot(p.x-spawn.x,p.z-spawn.z)>5);
+      for(let j=0;j<i;j++)assert(p.distanceToSquared(cars[j].position)>22);
+    }
+  }
+  city.traffic.reset();
+  car.position.copy(cars[0].position);car.position.z+=2.6;car.vel.set(0,0,0);
+  assert(city.traffic.contact(car)>10);
+  assert.equal(cars[0].speed,0);
+  assert.equal(car.speedKmh,0);
+  const stopped=cars[0].position.clone(),moving=cars[1].position.clone();
+  city.traffic.advance(.5);
+  assert.ok(stopped.equals(cars[0].position));
+  assert.ok(!moving.equals(cars[1].position));
+  for(let i=0;i<90;i++)city.traffic.advance(1/60);
+  assert.ok(cars[0].speed>0 && cars[0].speed<14);
+  city.traffic.reset();
+  console.log('PASS bumper stops and independent traffic restart');
+  const traffic=city.traffic, eye=cars[0].position.clone();
+  for(const [distance,detail] of [[120,0],[86,.5],[60,1],[25.5,1.5],[12,2],[25.5,1.5],[60,1],[86,.5],[120,0]]){
+    traffic.advance(.25);
+    eye.copy(cars[0].position);eye.y=distance;
+    traffic.draw(eye,1000);
+    assert(Math.abs(cars[0].detail-detail)<1e-6);
+    let visible=0;
+    for(const {car,batches,coverage} of traffic.pool){
+      if(car.group.visible)visible+=coverage.value;
+      for(const mesh of batches){
+        assert(mesh.count<=mesh.instanceMatrix.count);
+        for(let i=0;i<mesh.count;i++)visible+=Math.abs(mesh.geometry.attributes.bayWeight.getX(i));
+      }
+    }
+    assert(Math.abs(visible-cars.length)<1e-5);
+  }
+  eye.copy(cars[0].position);
+  traffic.advance(1/60);
+  traffic.draw(eye,1000);
+  assert(cars[0].detail>0 && cars[0].detail<.07);
+  eye.y=120;
+  traffic.draw(eye,10);
+  assert(traffic.pool.every(s=>!s.car.group.visible && s.batches.every(m=>!m.visible)));
+  city.dispose();
+  assert(traffic.pool.every(s=>s.car._disposed));
+  console.log('PASS traffic detail blends, coverage, culling and disposal');
+  console.log('PASS Prism Bay streets, traffic, spawn, collision and reset');
+}

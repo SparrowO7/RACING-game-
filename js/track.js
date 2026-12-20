@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import { controlPoints, splineLoop, loopNormals, loopBounds, elevationProfile } from './trackgeom.js';
 import { registerGlow, applyGlow } from './timeofday.js';
-import { asphaltTexture, roadSurface, ROAD_REPEAT, puddleTexture, dressRoad, signTexture } from './road-design.js';
+import { ribbonBand, asphaltTexture, roadSurface, ROAD_REPEAT, puddleTexture, dressRoad, signTexture } from './road-design.js';
 import { branchPath, nearestOnBranch, shortcutIndices } from './shortcut-geom.js';
 
 const SHORTCUT_COLOR = 0xffb020;
@@ -95,6 +95,7 @@ function clipRails(wall, rail, indices, closed, masks) {
 
 export class Track {
   constructor(config = {}) {
+    this.district = config.district;
     this.name = config.name || 'Street Circuit';
     this.drift = !!config.drift;
     this.flyovers = config.flyovers || 0;
@@ -369,7 +370,8 @@ export class Track {
   _ribbon() {
     const geo = roadSurface(this);
     const mesh = new THREE.Mesh(geo, this._roadMat = new THREE.MeshStandardMaterial({ color: 0xb2bac5, map: asphaltTexture(), vertexColors: true, roughness: 0.82, metalness: 0.08, side: THREE.DoubleSide }));
-    mesh.receiveShadow = true;
+    // Let opaque vehicles and road paint reject hidden wet-road fragments.
+    mesh.renderOrder = 5; mesh.receiveShadow = true;
     this.group.add(mesh);
   }
 
@@ -438,7 +440,7 @@ export class Track {
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
       geo.setIndex(idx); geo.computeVertexNormals();
-      const road = new THREE.Mesh(geo, mat); road.receiveShadow = true; this.group.add(road);
+      const road = new THREE.Mesh(geo, mat); road.renderOrder = 5; road.receiveShadow = true; this.group.add(road);
 
       // centre dashes, only where the branch is clear of the main road
       const dashes = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.35, 3), dashMat, Math.ceil(len / 2));
@@ -527,6 +529,29 @@ export class Track {
 
   _dashes() {
     const wp = this.waypoints, n = wp.length;
+    if (this.district === 'downtown') {
+      // Twin amber centre lines and dashed lane guides follow the sloped ribbon.
+      const amber = new THREE.MeshBasicMaterial({color:0xd89532});
+      const white = new THREE.MeshBasicMaterial({color:0xb9cadd, side:THREE.DoubleSide});
+      const xyz = [];
+      for (const side of [-1,1]) {
+        ribbonBand(this,side*.11,side*.25,.055,amber);
+        const offset = side*this.width*.23;
+        for(let i=0;i<n;i++){
+          const j=(i+1)%n;
+          for(const [t,s] of [[.25,-1],[.25,1],[.72,1],[.25,-1],[.72,1],[.72,-1]]) {
+            const d=offset+s*.082, a=this._normals[i], b=this._normals[j];
+            xyz.push((wp[i].x+d*a.nx)*(1-t)+(wp[j].x+d*b.nx)*t,
+              this.heights[i]*(1-t)+this.heights[j]*t+.055,
+              (wp[i].z+d*a.nz)*(1-t)+(wp[j].z+d*b.nz)*t);
+          }
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position',new THREE.Float32BufferAttribute(xyz,3));
+      this.group.add(new THREE.Mesh(geo,white));
+      return;
+    }
     const mat = new THREE.MeshStandardMaterial({ color: 0xf1d68a, roughness: 0.65, emissive: 0x171307 });
     const inst = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.35, 3), mat, n);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);

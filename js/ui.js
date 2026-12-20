@@ -110,8 +110,8 @@ export class UI {
         b.setAttribute('aria-pressed',String(k===i));
       });
       const apply = chart.querySelector('[data-use-track]');
-      apply.disabled = i===this.game.mapIndex || this.game.mode==='online' || this.game.net.role==='guest';
-      apply.textContent = i===this.game.mapIndex ? '✓ CURRENT CIRCUIT' : 'USE CIRCUIT';
+      apply.disabled = (this.game.mode!=='free' && i===this.game.mapIndex) || this.game.mode==='online' || this.game.net.role==='guest';
+      apply.textContent = this.game.mode!=='free' && i===this.game.mapIndex ? '✓ CURRENT CIRCUIT' : 'USE CIRCUIT';
     };
 
     const times = this.menu.querySelector('.times');
@@ -213,11 +213,23 @@ export class UI {
 
       if (d.page !== undefined) return this.showPage(Number(d.page));
       if (d.back !== undefined) return this.showPage();
+      if (d.act==='bay-options') return this.showPage(9);
+      if (d.bay || d.act==='bay-restore') {
+        if (g.net?.active || g.mode==='online') return;
+        g.driveBay(d.bay==='max');
+        if (d.bay) this.close();
+        return;
+      }
       if (d.act==='launch') {
         if (g.mode==='online') g.returnLobby(); else g.startOnline();
         return;
       }
       if (d.act === 'resume' || d.act === 'close') this.close();
+      else if (d.act === 'bay') {
+        if (g.net?.active || g.mode==='online') return;
+        g.setGameMode('free');
+        this.close();
+      }
       else if (d.act === 'restart') { if (g.mode==='online') g.requestRematch(); else { g.restart(); this.close(); } }
       else if (d.act === 'host') g.hostOnline();
       else if (d.act === 'join') g.joinOnline(document.getElementById('room-code').value);
@@ -229,7 +241,10 @@ export class UI {
       else if (d.difficulty) g.setAIDifficulty(d.difficulty);
       else if (d.gearbox) g.setGearbox(d.gearbox);
       else if (d.map !== undefined) this.previewMap(+d.map);
-      else if (d.useTrack !== undefined && this.viewedMap !== g.mapIndex) g.loadMap(this.viewedMap);
+      else if (d.useTrack !== undefined) {
+        if(g.mode==='free') g.mode='single';
+        g.loadMap(this.viewedMap);
+      }
       else if (d.time) g.setTimeOfDay(d.time);
       else if (d.resolution) g.setResolution(Number(d.resolution));
       else if (d.renderMode) g.setRenderMode(d.renderMode);
@@ -269,7 +284,7 @@ export class UI {
     this.page = index;
     if (index === 3) this.previewMap(this.game.mapIndex);
     this.menu.dataset.page = index ?? 'home';
-    this.heading.textContent = index === null ? 'NEON STREET RUN' : this.links[index].querySelector('b').textContent;
+    this.heading.textContent = index === null ? 'NEON STREET RUN' : index===9 ? 'Prism Bay' : this.links[index].querySelector('b').textContent;
     this.home.hidden = index !== null;
     if (index === 1 || index === null) {
       const stage = this.menu.querySelector(index === null ? '#pit-car' : '.garage-stage');
@@ -278,7 +293,7 @@ export class UI {
     this.backButton.hidden = index === null;
     this.menu.querySelectorAll('.pit-page').forEach((page, i) => page.hidden = i !== index);
     this.menu.querySelector('.panel').scrollTop = 0;
-    if (focus) (index === null ? this.links[previous] : this.backButton)?.focus({preventScroll:true});
+    if (focus) (index === null ? (previous===9 ? this.menu.querySelector('[data-act=bay-options]') : this.links[previous]) : this.backButton)?.focus({preventScroll:true});
   }
 
   open() {
@@ -345,31 +360,54 @@ export class UI {
     action('exit').disabled=active;
     this.menu.querySelectorAll('[data-mode]').forEach(b=>b.disabled=active);
     this.menu.querySelectorAll('[data-car],[data-glow],[data-wheels],[data-paint],[data-quality]').forEach(b=>b.disabled=racing);
-    this.menu.querySelectorAll('[data-time],[data-laps]').forEach(b=>b.disabled=racing || (active && !host));
-    this.menu.querySelector('[data-use-track]').disabled=racing || (active && !host) || this.viewedMap===g.mapIndex;
+    this.menu.querySelectorAll('[data-time],[data-laps]').forEach(b=>b.disabled=(g.mode==='free' && b.hasAttribute('data-laps')) || racing || (active && !host));
+    this.menu.querySelector('[data-use-track]').disabled=racing || (active && !host) || (g.mode!=='free' && this.viewedMap===g.mapIndex);
   }
 
   _raceSummary() {
     const g = this.game, race = g.race;
     const online = g.mode === 'online', lobby = g.net?.active && !online;
+    const free = g.mode==='free';
     const finished = race.phase === 'finished';
-    this.resume.textContent = lobby ? 'Open lobby' : g.inMainMenu ? 'Start race' : finished ? 'Results' : 'Resume';
+    const bay = this.menu.querySelector('[data-act=bay]');
+    if (bay) {
+      const max = !!g.bayOriginal;
+      const profile = g.bayOriginal || g;
+      bay.disabled = !!lobby || online;
+      this.menu.querySelector('[data-act=bay-options]').disabled = bay.disabled;
+      bay.querySelector('small').textContent = max ? 'Prism Bay · Max Quality' : 'Prism Bay · Traffic';
+      this.menu.querySelector('[data-bay=current] small').textContent =
+        [profile.qualityId,profile.renderMode,profile.resolution+'%'].join(' · ');
+      for (const option of this.menu.querySelectorAll('[data-bay]')) {
+        option.setAttribute('aria-pressed', String((option.dataset.bay==='max')===max));
+      }
+      this.menu.querySelector('#pit-9 .tip').textContent =
+        'Choose a setting to drive. Max uses full bloom and shadows and may lower FPS. ' +
+        (free && profile.qualityId!=='ultra' ? 'Switching presets restarts Free Drive.' : 'Circuit settings stay the same.');
+      this.menu.querySelector('[data-act=bay-restore]').hidden = !max;
+      this.menu.querySelectorAll('[data-resolution],[data-render-mode]').forEach(b=>b.disabled=max);
+      if (max) this.menu.querySelectorAll('[data-quality]').forEach(b=>b.disabled=true);
+      bay.querySelector('b').textContent = free ? 'Resume drive' : 'Free Drive';
+    }
+    this.resume.textContent = lobby ? 'Open lobby' : free ? 'Drive' : g.inMainMenu ? 'Start race' : finished ? 'Results' : 'Resume';
     document.getElementById('pause-status').textContent = lobby ? 'In lobby' : finished ? 'Finished' :
-      online ? 'Race continues' : g.inMainMenu ? 'Main menu' : 'Race paused';
+      free ? 'Drive paused' : online ? 'Race continues' : g.inMainMenu ? 'Main menu' : 'Race paused';
     this.menu.classList.toggle('live',online && !finished);
     this.menu.querySelector('[data-act=restart]').hidden = g.inMainMenu || lobby || online;
     this.menu.querySelector('[data-act=exit]').hidden = g.inMainMenu || lobby || online;
-    this.menu.querySelector('.pit-track strong').textContent = MAPS[g.mapIndex]?.name || '';
-    const mode = lobby || online ? 'Online' : g.mode === 'coop' ? 'Split screen' : 'Single player';
+    this.menu.querySelector('.pit-track strong').textContent = g.mode==='free' ? 'Prism Bay' : MAPS[g.mapIndex]?.name || '';
+    const mode = free ? 'Free drive' : lobby || online ? 'Online' : g.mode === 'coop' ? 'Split screen' : 'Single player';
     this.menu.querySelector('.pit-track small').textContent = mode + '  /  ' + g.timeId;
     const entry = g.players?.[0] && race.entryOf(g.players[0].car);
     const lap = document.getElementById('pit-lap'), time = document.getElementById('pit-time');
     // Online play keeps moving. Never present a frozen timer as a live reading.
-    lap.previousElementSibling.textContent = online || lobby ? 'Laps' : 'Lap';
-    lap.textContent = online || lobby ? g.totalLaps : Math.min((entry?.lap || 0)+1,g.totalLaps)+' / '+g.totalLaps;
+    lap.previousElementSibling.textContent = free ? 'Traffic' : online || lobby ? 'Laps' : 'Lap';
+    lap.textContent = free ? g.track.traffic.cars.length : online || lobby ? g.totalLaps : Math.min((entry?.lap || 0)+1,g.totalLaps)+' / '+g.totalLaps;
     time.previousElementSibling.textContent = online || lobby ? 'Drivers' : 'Time';
     time.textContent = online || lobby ? g.roster.length : formatTime(race.time);
-    document.getElementById('pit-best').textContent = g.bestLap ? formatTime(g.bestLap) : '--:--.-';
+    const best=document.getElementById('pit-best');
+    best.previousElementSibling.textContent=free ? 'Junctions' : 'Best lap';
+    best.textContent = free ? '25' : g.bestLap ? formatTime(g.bestLap) : '--:--.-';
   }
 
   // Mirror the live game state into the menu: active mode / laps / map / AI difficulty / car / style,
@@ -457,9 +495,9 @@ export class UI {
 
     const spec = carById(g.p1Car);
     const current = key => this.menu.querySelector('[data-' + key + '].active')?.textContent || '';
-    const mode = g.mode === 'single' ? '3 AI / '+g.aiDifficulty : g.mode === 'coop' ? 'Split screen' : 'Online';
+    const mode = g.mode==='free' ? 'Free drive' : g.mode === 'single' ? '3 AI / '+g.aiDifficulty : g.mode === 'coop' ? 'Split screen' : 'Online';
     const values = [current('camera'), spec.name, mode,
-      MAPS[g.mapIndex]?.name, current('quality'), g.audio?.enabled ? current('music') : 'Muted',
+      g.mode==='free' ? 'Prism Bay' : MAPS[g.mapIndex]?.name, current('quality'), g.audio?.enabled ? current('music') : 'Muted',
       current('gearbox'), 'How to play',g.room ? g.net.code+' · '+g.roster.length+'/4' : '2–4 drivers'];
     this.links?.forEach((button,i) => button.querySelector('small').textContent = values[i]);
     this.preview?.select(g.p1Car, g.p1Style);

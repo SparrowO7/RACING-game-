@@ -20,6 +20,7 @@ const CINEMATIC = {
     tWideGlow: { value: null },
     uGlowGain: { value: 0 },
     uNight: { value: 0 },
+    uBay: { value: 0 },
     uRes: { value: null },
   },
   vertexShader: /* glsl */`
@@ -27,7 +28,7 @@ const CINEMATIC = {
     void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: /* glsl */`
     uniform sampler2D tDiffuse, tGlow, tWideGlow;
-    uniform float uTime, uSpeed, uGlowGain, uNight;
+    uniform float uTime, uSpeed, uGlowGain, uNight, uBay;
     uniform vec2 uRes;
     varying vec2 vUv;
     void main() {
@@ -49,28 +50,66 @@ const CINEMATIC = {
       col *= mix(vec3(0.9, 1.0, 1.1), vec3(1.07, 1.0, 0.9), smoothstep(0.12, 0.8, l));
       col = clamp(col, 0.0, 1.0);
       col = mix(col, col * col * (3.0 - 2.0 * col), 0.3);
-      col = max(mix(vec3(l), col, 1.12 + 0.1 * uNight), 0.0);
+      col = max(mix(vec3(l), col, 1.12 + 0.1 * uNight - .23*uBay), 0.0);
       // vignette tightens a little with speed
-      float v = smoothstep(0.9, 0.28, r * (1.0 + 0.2 * uSpeed));
+      float v = 1.0 - smoothstep(0.28, 0.9, r * (1.0 + 0.2 * uSpeed));
       col *= mix(0.58, 1.0, v);
       #ifdef MIXED
       col = mix(gl_FragColor.rgb, col, 0.5);
       #else
       // grain
       float g = fract(sin(dot(floor(vUv * uRes) + fract(uTime) * 97.0, vec2(12.9898, 78.233))) * 43758.5453);
-      col += (g - 0.5) * (0.03 + 0.02 * uNight);
+      col += (g - 0.5) * (0.03 + 0.02 * uNight - .032*uBay);
       #endif
       gl_FragColor = vec4(col, 1.0);
       #endif
     }`,
 };
 
+// The bright texture already contains only low-frequency glow. Bound its
+// area independently of the scene, including ultrawide and high-DPI displays.
+function sizeGlow(bloom, w, h, compact) {
+  const budget = compact ? 960 * 540 : 1440 * 810;
+  const scale = Math.min(1, Math.sqrt(budget / (w*h)));
+  bloom.setSize(Math.max(2, Math.round(w*scale)), Math.max(2, Math.round(h*scale)));
+}
+
+// Each pair of adjacent Gaussian taps can share a bilinear fetch at
+// texel centres. Downsampling horizontal passes still need the full kernel.
+function pairedBlur(blur) {
+  const weights = blur.uniforms.gaussianCoefficients.value;
+  const sum = weights.reduce((a,b) => a + 2*b, -weights[0]);
+  const taps = [];
+  for (let i=1; i<weights.length; i+=2) {
+    const far = weights[i+1] || 0, pair = weights[i]+far;
+    taps.push(`d = invSize * direction * ${(i+far/pair).toFixed(9)};
+      color += (texture2D(colorTexture, vUv+d).rgb + texture2D(colorTexture, vUv-d).rgb) * ${(pair/sum).toFixed(9)};`);
+  }
+  blur.fragmentShader = `
+    varying vec2 vUv;
+    uniform sampler2D colorTexture;
+    uniform vec2 invSize, direction;
+    void main() {
+      vec2 d;
+      vec3 color = texture2D(colorTexture, vUv).rgb * ${(weights[0]/sum).toFixed(9)};
+      ${taps.join('\n')}
+      gl_FragColor = vec4(color, 1.);
+    }`;
+  return blur;
+}
+
 // Full Ultra keeps the original five glow scales, but never writes glow or
 // display colour back into a multisampled HDR buffer. Only the scene needs MSAA.
-function sharpPipeline(renderer, scenePass, target, bloom, grade, BloomPass, mixed) {
+function sharpPipeline(renderer, scenePass, target, bloom, grade, BloomPass, mixed, compact) {
   const quad = bloom.fsQuad;
   grade.renderToScreen = true;
   const levels = mixed ? 2 : bloom.nMips;
+  const vertical = bloom.separableBlurMaterials.slice(0, levels).map((blur, i) => {
+    if (!i) return pairedBlur(blur);
+    const copy = pairedBlur(blur.clone());
+    copy.uniforms = blur.uniforms; // includes invSize after resize
+    return copy;
+  });
   if (mixed) {
     // Read just the first two blurred levels directly, skipping the composite pass.
     grade.material.defines.MIXED = 1;
@@ -90,15 +129,25 @@ function sharpPipeline(renderer, scenePass, target, bloom, grade, BloomPass, mix
   }
 
   return {
+    dispose() {
+      for (let i=1; i<levels; i++) vertical[i].dispose();
+    },
     setSize(w, h) {
       target.setSize(w, h);
-      bloom.setSize(w, h);
+      sizeGlow(bloom,w,h,compact);
     },
-    render() {
+    render(probe) {
       const previous = renderer.getRenderTarget();
       const clear = renderer.autoClear;
       try {
+        // Three r160 resolves a multisampled depth buffer by default.
+        // Keep depth testing during the scene, discard depth before resolve:
+        // every subsequent pass samples only colour. Resize resets properties.
+        if (target.samples && renderer.capabilities?.isWebGL2 && renderer.properties) {
+          renderer.properties.get(target).__ignoreDepthValues = true;
+        }
         scenePass.render(renderer, null, target);
+        probe?.section('bloom');
         renderer.autoClear = false; // each subsequent triangle covers its whole target
         bloom.highPassUniforms.tDiffuse.value = target.texture;
         bloom.highPassUniforms.luminosityThreshold.value = bloom.threshold;
@@ -113,7 +162,7 @@ function sharpPipeline(renderer, scenePass, target, bloom, grade, BloomPass, mix
           u.colorTexture.value = bloom.renderTargetsHorizontal[i].texture;
           u.direction.value = BloomPass.BlurDirectionY;
           input = bloom.renderTargetsVertical[i];
-          draw(blur, input);
+          draw(vertical[i], input);
         }
         if (!mixed) {
           const composite = bloom.compositeMaterial;
@@ -121,6 +170,7 @@ function sharpPipeline(renderer, scenePass, target, bloom, grade, BloomPass, mix
           composite.uniforms.bloomRadius.value = bloom.radius;
           draw(composite, bloom.renderTargetsHorizontal[0]);
         }
+        probe?.section('grade');
         grade.material.depthTest = grade.material.depthWrite = false;
         grade.render(renderer, null, target);
       } finally {
@@ -134,6 +184,7 @@ function sharpPipeline(renderer, scenePass, target, bloom, grade, BloomPass, mix
 export async function createBloom(renderer, scene, opts = {}) {
   const base = '../vendor/addons/postprocessing/';
   const cinematic = !!opts.cinematic, mixed = !!opts.mixed;
+  const compact = mixed || (cinematic && !!opts.compactGlow);
   const sharp = cinematic || mixed;
   const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }, { ShaderPass }, THREE] = await Promise.all([
     import(base + 'EffectComposer.js'),
@@ -154,7 +205,7 @@ export async function createBloom(renderer, scene, opts = {}) {
     grade.material.defines.ULTRA_GRADE = 1;
     grade.uniforms.uRes.value = size.clone();
   }
-  const composer = sharp ? sharpPipeline(renderer, renderPass, target, bloom, grade, UnrealBloomPass, mixed)
+  const composer = sharp ? sharpPipeline(renderer, renderPass, target, bloom, grade, UnrealBloomPass, mixed, compact)
     : new EffectComposer(renderer, target);
   if (!sharp) {
     composer.addPass(renderPass);
@@ -165,7 +216,7 @@ export async function createBloom(renderer, scene, opts = {}) {
   let speed = 0;
 
   return {
-    pass: bloom, mixed,
+    pass: bloom, mixed, compact,
     cinematic,
     setSize(w, h) {
       const pr = renderer.getPixelRatio();
@@ -173,10 +224,12 @@ export async function createBloom(renderer, scene, opts = {}) {
       else {
         composer.setPixelRatio(pr);
         composer.setSize(w, h);
+        sizeGlow(bloom, w*pr, h*pr, false);
       }
       if (cinematic) u.uRes.value.set(w * pr, h * pr);
     },
-    setNight(n) {
+    setNight(n,bay=false) {
+      if(u) u.uBay.value=bay?n:0;
       bloom.strength = 0.2 + 0.4 * n + (cinematic ? 0.12 * n : 0);
       bloom.radius = 0.35 + 0.15 * n;
       bloom.threshold = 1.0 - 0.12 * n;
@@ -193,16 +246,18 @@ export async function createBloom(renderer, scene, opts = {}) {
     },
     // 0..1 speed factor for the Ultra vignette.
     setSpeed(s) { speed = s; },
-    render(camera, dt = 1 / 60) {
+    render(camera, dt = 1 / 60, probe) {
       renderPass.camera = camera;
       if (cinematic) {
         u.uTime.value = (u.uTime.value + dt) % 100;
         u.uSpeed.value += (speed - u.uSpeed.value) * Math.min(1, dt * 4);
       }
-      composer.render(dt);
+      if (sharp) composer.render(probe);
+      else composer.render(dt);
     },
     dispose() {
       composer.dispose?.();
+      bloom.materialHighPassFilter.dispose();
       bloom.dispose?.();
       grade?.dispose?.();
       target.dispose();

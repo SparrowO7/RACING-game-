@@ -15,6 +15,7 @@ export function buildClassicVehicle(car) {
   // Rims keep their own colour: lower metalness and env strength stop the neon sky tinting them purple.
   const alloy = own(new THREE.MeshStandardMaterial({ color: wheelStyle.rim, roughness: 0.34, metalness: 0.55, envMapIntensity: 0.45 }));
   const brake = mat(0xe94032, 0.5);
+  car.classicGear={rubber,brake,trim};
   car.paintMat = paint;
   const accent = mat(style.accent ?? car.spec.accent ?? 0x22e3ff, 0.35, 0.5);
   const mesh = (geo, material, parent = car.body) => {
@@ -296,9 +297,9 @@ export function buildClassicVehicle(car) {
     const barrel = mesh(new THREE.CylinderGeometry(R * 0.76, R * 0.76, 0.07, 32, 1, true), alloy, rolling);
     barrel.rotation.z = Math.PI / 2; barrel.position.x = s * 0.13;
     // Drilled-look rotor with its hat, then the caliper.
-    const rotor = mesh(new THREE.CylinderGeometry(R * 0.64, R * 0.64, 0.022, 28), trim, pivot);
+    const rotor = mesh(new THREE.CylinderGeometry(R * 0.64, R * 0.64, 0.022, 28), trim, rolling);
     rotor.rotation.z = Math.PI / 2; rotor.position.x = s * 0.13;
-    const hat = mesh(new THREE.CylinderGeometry(R * 0.3, R * 0.3, 0.05, 16), trim, pivot);
+    const hat = mesh(new THREE.CylinderGeometry(R * 0.3, R * 0.3, 0.05, 16), trim, rolling);
     hat.rotation.z = Math.PI / 2; hat.position.x = s * 0.145;
     box(brake, 0.042, R * 0.62, R * 0.24, s * 0.145, R * 0.12, -R * 0.47, pivot).rotation.x = 0.25;
     batchMeshes(pivot, own);

@@ -7,8 +7,8 @@ import * as THREE from 'three';
 import { damp, clamp } from './utils.js';
 
 export const CAMERA_MODES = [
-  { id: 'far', name: 'FAR CHASE', back: 9, height: 3.65, ahead: 8, lookHeight: 1.08 },
-  { id: 'close', name: 'CLOSE CHASE', back: 5.82, height: 2.19, ahead: 9, lookHeight: 1.15 },
+  { id: 'far', name: 'FAR CHASE', back: 9, height: 3.79, ahead: 8, lookHeight: 1.61 },
+  { id: 'close', name: 'CLOSE CHASE', back: 5.82, height: 2.32, ahead: 9, lookHeight: 1.58 },
   { id: 'hood', name: 'HOOD', back: 6.3, height: 2.7, ahead: 8, lookHeight: 1.15 },
   { id: 'cockpit', name: 'COCKPIT / DRIVER', back: 6.3, height: 2.7, ahead: 8, lookHeight: 1.15 },
 ];
@@ -91,7 +91,12 @@ export class ChaseCamera {
     this._driverBlend = snap(damp(this._driverBlend, this.mode === 'cockpit' ? 1 : 0, 6, dt));
     this._hoodBlend = snap(damp(this._hoodBlend, this.mode === 'hood' ? 1 : 0, 6, dt));
     this._orbit = snap(damp(this._orbit, finished ? 1 : 0, 1.2, dt));
-    const back = this._back, height = this._height, ahead = this._ahead;
+    // At rest the spring has no follow lag. Keep the bumper and the first
+    // metre of reflected light in frame, fading back to close chase by 45 km/h.
+    const clearance = this.mode==='close' ? 1.65 * (1-THREE.MathUtils.smoothstep(Math.abs(car.speed),0,12.5)) : 0;
+    // Follow the sprung shell gently without changing the parked framing.
+    const dive = clamp((car._pitch || 0) * 30, -1, 1) * (1 - this._orbit);
+    const back = this._back + clearance - .17 * dive, height = this._height - .045 * dive + (car._heave || 0) * .6, ahead = this._ahead;
 
     // yaw rate -> look into the corner (and swing the chase cam slightly outside).
     // A positive heading change turns the nose toward +side (sx, sz).

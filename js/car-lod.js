@@ -14,7 +14,7 @@ const shapes = {
 
 // Batch the shell, glass, spoiler and wheels into one coloured mesh. Reuse
 // the live lamp materials so brake signals keep working at both distances.
-function proxy(car, far, material) {
+function proxy(car, far, material, traffic=false) {
   const [l,w,axle,roof,nose,deck,wing] = shapes[car.spec.id] || shapes.vector;
   const paint = car.paintMat.color, trim = new THREE.Color(0x111722);
   const accent = new THREE.Color(car.style.accent ?? car.spec.accent);
@@ -85,6 +85,35 @@ function proxy(car, far, material) {
     group.add(obj);
     xyz.length=colors.length=0;
   }
+  if (traffic) {
+    // One batch per silhouette and tier, including running lights.
+    box(trim,0,.245,l,1.76,.18,.065);
+    box(trim,0,deck-.18,-l,1.66,.176,.062);
+    if(!far){
+      box(trim,0,.32,l,.82,.16,.07);
+      for(const s of [-1,1]){
+        box(trim,s*.63,nose-.115,l,.58,.16,.061);
+        box(trim,s*.67,.29,-l,.27,.09,.1);
+        box(alloy,s*.67,.29,-l-.045,.20,.06,.04);
+      }
+    }
+    const red=new THREE.Color(0xff1231), white=new THREE.Color(0xd2faff);
+    for(const s of [-1,1]){
+      box(red,s*.60,deck-.18,-l-.036,.61,.108,.03);
+      box(white,s*.63,nose-.115,l+.036,.52,.104,.03);
+    }
+    box(alloy,0,.42,-l,.43,.16,.05);
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(xyz,3));
+    geo.computeVertexNormals();
+    const normals=geo.attributes.normal;
+    for(let i=0;i<normals.count-60;i++){
+      const light=.24+.46*Math.max(0,normals.getY(i))+.16*Math.abs(normals.getX(i));
+      for(let k=0;k<3;k++)colors[i*3+k]*=light;
+    }
+    geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+    return geo;
+  }
   mesh(material,true);
   for(const end of [-1,1]) {
     for(const s of [-1,1]) {
@@ -96,6 +125,14 @@ function proxy(car, far, material) {
   group.visible=false;
   car.group.add(group);
   return group;
+}
+
+export function trafficGeometry(car,far) { return proxy(car,far,null,true); }
+
+// The two thresholds per tier prevent flicker during overtakes.
+export function rivalLevel(distanceSquared, previous, reach=1) {
+  const d=distanceSquared/(reach*reach);
+  return d>(previous===2?72*72:85*85)?2:d>(previous===0?24*24:19*19)?1:0;
 }
 
 export function prepareRival(car, quality) {
@@ -110,10 +147,7 @@ export function prepareRival(car, quality) {
 export function updateRival(car, cameraPosition) {
   const lod=car._lod;
   if(!lod || car._disposed || car.isPlayer) return;
-  const d=car.position.distanceToSquared(cameraPosition)/(lod.reach*lod.reach);
-  // Hysteresis prevents flicker during overtakes. A teleport can skip a tier.
-  const level=d>(lod.level===2?72*72:85*85)?2:
-              d>(lod.level===0?24*24:19*19)?1:0;
+  const level=rivalLevel(car.position.distanceToSquared(cameraPosition),lod.level,lod.reach);
   if(level!==lod.level) {
     lod.level=level;
     car.body.visible=level===0;

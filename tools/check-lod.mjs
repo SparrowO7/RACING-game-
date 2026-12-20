@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { CARS } from '../js/cars.js';
 import { QUALITY } from '../js/quality.js';
 import { GLTFLoader } from '../vendor/addons/loaders/GLTFLoader.js';
-const ctx=new Proxy({createRadialGradient:()=>({addColorStop(){}})}, {get:(o,k)=>o[k]||(()=>{})});
+const ctx=new Proxy({createLinearGradient:()=>({addColorStop(){}}),createRadialGradient:()=>({addColorStop(){}})}, {get:(o,k)=>o[k]||(()=>{})});
 globalThis.document={createElement:()=>({getContext:()=>ctx})};
 const {Car}=await import('../js/car.js');
 const {prepareRival,updateRival}=await import('../js/car-lod.js');
@@ -56,12 +56,37 @@ for(const spec of CARS) {
   for(let i=0;i<50;i++){at(25,1);at(87,2);at(1,0)}
   assert.equal(car._disposables.length,count);
   console.log(spec.name,near,mid,far);
+  assert.ok(!car.group.getObjectByName('Player brake calipers'));
   car.dispose();
   const local=new Car({spec}); local.isPlayer=true;
   prepareRival(local,QUALITY.low); setHeroBody(local,true);
   await loaded(local);
   eye.z=400; updateRival(local,eye);
   assert.ok(!local._lod && local.body.visible && local._hero.visible);
+  const brakes=local.group.getObjectByName('Player brake calipers');
+  if(spec.id==='kestrel'){
+    assert.ok(local.classicGear.rubber.map);
+    assert.equal(local.classicGear.trim.map,local.classicGear.rubber.map);
+    for(const spin of local._wheels){
+      assert.ok(spin.children.some(m=>m.material===local.classicGear.trim));
+      assert.ok(spin.parent.children.some(m=>m.material===local.classicGear.brake));
+    }
+  } else {
+    assert.equal(brakes.count,4);
+    const matrices=()=>Array.from(brakes.instanceMatrix.array);
+    local.syncVisuals(0);
+    const initial=matrices();
+    local.fwdSpeed=10;
+    local.syncVisuals(.1);
+    assert.deepEqual(matrices(),initial,'Calipers must not spin with the tyres');
+    local.steer=.35;
+    local.syncVisuals(.1);
+    assert.notDeepEqual(matrices(),initial,'Front calipers should follow steering');
+    setHeroBody(local,false);
+    assert.ok(!brakes.visible);
+    setHeroBody(local,true);
+    assert.ok(brakes.visible);
+  }
   local.dispose();
   const low=new Car({spec});
   prepareRival(low,QUALITY.low);

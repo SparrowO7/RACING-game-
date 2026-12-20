@@ -132,10 +132,16 @@ export function placeLampLights(car, root) {
     const gt=root===car._hero && !!car._heroGear;
     if(gt) {
       setPositions(car._headHalo,[-.654,.335,2.408,.654,.335,2.408]);
-      setPositions(car._tailHalo,[-.708,.751,-2.399,.708,.751,-2.399]);
+      // Sample the Blender light bridge in body space. Reuse the halo draw.
+      const strip=[], width=tail ? (tail.max.x-tail.min.x)*.5 : .98;
+      for(let i=-16;i<=16;i++){
+        const t=Math.abs(i)/16;
+        strip.push(width*i/16,.704+.082*t*t-.062*Math.cos(Math.PI*t),-2.445+.121*t**3);
+      }
+      setPositions(car._tailHalo,strip);
     }
     car.headHaloMat.size=gt ? .58 : 1.15;
-    car.tailHaloMat.size=car._tailHaloSize=gt ? .61 : .95;
+    car.tailHaloMat.size=car._tailHaloSize=gt ? .34 : .95;
   }
   if (car.spec.id === 'kestrel' && root === car._hero) {
     setPositions(car._headHalo, [-.665,.443,2.388,.665,.443,2.388]);

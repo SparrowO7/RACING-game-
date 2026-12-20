@@ -58,9 +58,13 @@ export class Minimap {
     // track ribbon
     const wp = t.waypoints;
     ctx.beginPath();
+    if(t.free){
+      for(const [a,b] of t.streets){ctx.moveTo(a.x,a.z);ctx.lineTo(b.x,b.z);}
+    } else {
     ctx.moveTo(wp[0].x, wp[0].z);
     for (let i = 1; i < wp.length; i++) ctx.lineTo(wp[i].x, wp[i].z);
     ctx.closePath();
+    }
     ctx.lineWidth = t.width;
     ctx.strokeStyle = 'rgba(126, 146, 200, 0.42)';
     ctx.lineJoin = 'round';
@@ -105,6 +109,12 @@ export class Minimap {
       }
     }
 
+    if (t.free) {
+      ctx.fillStyle='#ffba55';
+      for (const {position:p} of t.traffic.cars) {
+        ctx.beginPath();ctx.arc(p.x,p.z,5,0,Math.PI*2);ctx.fill();
+      }
+    } else {
     // start/finish marker
     const start = t.poseAt(0, 0);
     ctx.beginPath();
@@ -112,6 +122,7 @@ export class Minimap {
     ctx.fillStyle = '#ffffff';
     ctx.fill();
 
+    }
     // car blips (drawn in world space; the transform handles rotation)
     for (const c of cars) {
       if (c.isPlayer) continue;

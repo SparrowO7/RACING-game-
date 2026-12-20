@@ -6,6 +6,34 @@ import { CARS } from '../js/cars.js';
 import { Race } from '../js/race.js';
 import { stepVehicle } from '../js/physics.js';
 
+// Delayed/disjoint GPU samples must never stall or contaminate the HUD.
+{
+  const { createGpuMeter } = await import('../js/gpu-meter.js');
+  assert.equal(createGpuMeter({getContext:()=>({})}), null);
+  let disjoint=false, available=false, deleted=0, active=false, now=0;
+  const gl = {
+    QUERY_RESULT_AVAILABLE: 1, QUERY_RESULT: 2,
+    getExtension:()=>({TIME_ELAPSED_EXT:3,GPU_DISJOINT_EXT:4}),
+    createQuery:()=>({}), deleteQuery(){deleted++;}, isContextLost:()=>false,
+    beginQuery(){assert(!active); active=true;}, endQuery(){assert(active); active=false;},
+    getParameter:()=>disjoint,
+    getQueryParameter(q,key){if(key===1)return available;assert(available);return 2e6;}
+  };
+  const meter = createGpuMeter({getContext:()=>gl},()=>now);
+  const probe = meter.begin('full');
+  probe.section('scene'); probe.section('bloom'); probe.end();
+  now+=150;
+  assert.equal(meter.begin('full'),undefined);
+  available=true;
+  meter.begin('full');
+  assert.deepEqual(meter.average(),{scene:2,bloom:2});
+  assert.match(meter.label(),/GPU 4.0 ms/);
+  meter.section('grade'); meter.end();
+  disjoint=true; now+=150; meter.begin('full');
+  assert.equal(meter.label(),'');
+  assert.equal(deleted,3);
+}
+
 class Element extends EventTarget {
   constructor() {
     super(); this.style = { setProperty() {} }; this.dataset = {}; this.hidden = false;
@@ -135,13 +163,17 @@ const ui = Object.create(UI.prototype); game.ui = ui;
 ui.game = game; ui.menu = new Element(); ui.finish = new Element(); ui.menu.classList.add('hidden');
 ui.menu.childrenBySelector.set('.panel', new Element()); ui.refresh = () => {};
 game._setupRace = () => game.race.setup(track, game.totalLaps, [car]);
-game._render = () => {}; let advances = 0;
+let drawsPaused = 0, advances = 0;
+game._render = () => drawsPaused++;
 game._update = dt => { advances++; game.race.update(dt); };
 for (let repeat = 0; repeat < 3; repeat++) {
+  drawsPaused = 0;
   ui.open(); const remaining = game.race.countdown, time = game.race.time;
   for (let frame = 0; frame < 100; frame++) game._loop();
   assert.equal(game.race.countdown, remaining); assert.equal(game.race.time, time); assert.equal(advances, 0);
-  ui.close(); game._loop(); assert(game.race.countdown < remaining); advances = 0;
+  assert(drawsPaused > 0 && drawsPaused <= 37);
+  const count = drawsPaused;
+  ui.close(); game._loop(); assert.equal(drawsPaused, count + 1); assert(game.race.countdown < remaining); advances = 0;
 }
 game.race.phase = 'racing'; ui.open(); const raceTime = game.race.time;
 game.setLaps(2); assert.equal(game.paused, true, 'lap selection must not unpause');
@@ -220,8 +252,27 @@ console.log('PASS menu: repeated countdown pause/resume, active race, lap settin
     assert.equal(draws.length - 1, mixed ? 6 : 13);
     assert.equal(draws.at(-1), null);
     assert.equal(renderer.autoClear, true);
+    draws.length = 0;
+    Object.assign(renderer.domElement, { width:1910, height:915 });
+    post.setSize(1910, 915);
+    post.render(new THREE.PerspectiveCamera());
+    assert.deepEqual([draws[0].width, draws[0].height], [1910, 915]);
+    const brightPixels = draws[1].width * draws[1].height;
+    assert(brightPixels > 0 && brightPixels <= (mixed ? 131000 : 294000));
+    Object.assign(renderer.domElement, { width:960, height:540 });
     post.dispose();
   }
+  const compact = await createBloom(renderer, new THREE.Scene(), { cinematic:true, compactGlow:true });
+  Object.assign(renderer.domElement,{width:1600,height:900});
+  compact.setSize(1600,900);
+  draws.length = 0;
+  const phases = [];
+  compact.render(new THREE.PerspectiveCamera(), 1/60, {section:key=>phases.push(key)});
+  assert.deepEqual(phases,['bloom','grade']);
+  assert.deepEqual([draws[0].width,draws[0].height,draws[0].samples],[1600,900,4]);
+  assert.deepEqual([draws[1].width,draws[1].height],[480,270]);
+  assert.equal(draws.length,14);
+  compact.dispose();
   console.log('PASS rendering: fixed modes, scene resolution, shadows, MSAA and post passes');
 }
 

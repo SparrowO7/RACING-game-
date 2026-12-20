@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>NEON STREET RUN</title>
-<link rel="stylesheet" href="style.css?v=pit-1" />
+<link rel="stylesheet" href="style.css?v=prism11" />
 <!-- Three.js is vendored into vendor/ (r160, same build the CDN served) so the desktop
      build runs with no internet connection. node_modules is excluded from the packaged
      app, so the copy must live here rather than being resolved from there. -->
@@ -17,13 +17,22 @@
     "./js/cars.js": "./js/cars.js?v=handling-1",
     "./js/physics.js": "./js/physics.js?v=handling-1",
     "./js/minimap.js": "./js/minimap.js?v=drift-3",
-    "./js/game.js": "./js/game.js?v=mixed-1",
-    "./js/post.js": "./js/post.js?v=mixed-1",
+    "./js/game.js": "./js/game.js?v=bay14",
+    "./js/camera.js": "./js/camera.js?v=harbor7",
+    "./js/car.js": "./js/car.js?v=harbor6",
+    "./js/vehicle-classic.js": "./js/vehicle-classic.js?v=garage9",
+    "./js/hero-body.js": "./js/hero-body.js?v=prism11",
+    "./js/car-lights.js": "./js/car-lights.js?v=harbor6",
+    "./js/arcades.js": "./js/arcades.js?v=harbor6",
+    "./js/bay-street.js": "./js/bay-street.js?v=sparrow17",
+    "./js/free-city.js": "./js/free-city.js?v=bay14",
+    "./js/car-lod.js": "./js/car-lod.js?v=traffic-4",
+    "./js/post.js": "./js/post.js?v=prism11",
     "./js/race.js": "./js/race.js?v=drift-3",
     "./js/maps.js": "./js/maps.js?v=drift-3",
     "./js/track.js": "./js/track.js?v=drift-3",
     "./js/road-design.js": "./js/road-design.js?v=drift-3",
-    "./js/ui.js": "./js/ui.js?v=mixed-1",
+    "./js/ui.js": "./js/ui.js?v=bay-5",
     "./js/garage-preview.js": "./js/garage-preview.js?v=pit-1",
     "./js/quality.js": "./js/quality.js?v=mixed-1",
     "./js/audio.js": "./js/audio.js?v=drift-2",
@@ -38,6 +47,7 @@
 <!-- in-game HUD (click-through) -->
 <div id="hud">
   <div id="race-info">
+    <div class="pill bay-label"><span>FREE DRIVE</span> <b>Prism Bay</b></div>
     <div class="pill"><span>LAP</span> <b id="lap">1</b><small>/<i id="laps">3</i></small></div>
     <div class="pill"><span>POS</span> <b id="pos">1</b><small>/<i id="cars">4</i></small></div>
     <div class="pill time"><span>TIME</span> <b id="time">00:00.0</b></div>
@@ -52,6 +62,15 @@
   <div id="radar"><canvas id="radar-canvas"></canvas></div>
 
   <div class="speedbox" id="p1-speed">
+    <svg aria-hidden="true" class="bay-scale" viewBox="0 0 200 200" width="0" height="0">
+      <g text-anchor="middle" fill="currentColor" font-size="11" font-weight="700">
+        <text x="46" y="152">0</text><text x="29" y="115">1</text><text x="34" y="75">2</text>
+        <text x="61" y="44">3</text><text x="100" y="32">4</text><text x="139" y="44">5</text>
+        <text x="166" y="75">6</text><text x="171" y="115" fill="#ffac64">7</text>
+        <text x="154" y="152" fill="#ff5478">8</text>
+        <text x="100" y="53" font-size="8" letter-spacing="1.3">RPM × 1000</text>
+      </g>
+    </svg>
     <em class="tag">P1</em><b class="val">0</b><i class="unit">KM/H</i>
     <span class="gear" id="p1-gear">G1</span>
     <span class="shift" id="p1-shift">E</span>
@@ -100,6 +119,10 @@
         <button data-page="1" aria-controls="pit-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13l3-7h12l3 7v6H3z M4 12h16 M6 15.5h2m8 0h2 M5 19v2m14-2v2"/></svg><span><b>Garage</b><small></small></span></button>
         <button data-page="3" aria-controls="pit-3"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16l5-10c2-4 5-4 7 0l5 8c3 5-1 9-5 5l-4-4-3 4c-3 3-7 1-5-3Z"/></svg><span><b>Circuit</b><small></small></span></button>
         <button data-page="2" aria-controls="pit-2"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4m0 1C11 1 13 9 20 5v10c-7 4-9-4-15 0"/></svg><span><b>Race setup</b><small></small></span></button>
+        <div class="bay-split">
+          <button data-act="bay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20l6-15h8l6 15M12 6v3m0 4v5M2 12V6h2m18 6V4h-3"/></svg><span><b>Free Drive</b><small>Prism Bay · Traffic</small></span></button>
+          <button data-act="bay-options" aria-label="Prism Bay graphics" title="Prism Bay graphics" aria-controls="pit-9"></button>
+        </div>
         <button data-page="8" aria-controls="pit-8"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M2 21v-2q0-5 7-5t7 5v2M16 5a3 3 0 0 1 0 6m2 3q4 1 4 6"/></svg><span><b>Online lobby</b><small>2–4 drivers</small></span></button>
       </nav>
       <nav class="pit-links pit-settings" aria-label="Settings">
@@ -137,6 +160,7 @@
     </section>
     <section id="pit-2" class="pit-page" hidden>
     <h2>MODE</h2>
+    <div class="row"><button data-mode="free">FREE DRIVE · PRISM BAY</button></div>
     <div class="row"><button data-mode="single">SINGLE · vs 3 AI</button><button data-mode="coop">2-PLAYER · SPLIT</button></div>
     <h2>AI DIFFICULTY</h2>
     <div class="row difficulty" role="group" aria-label="AI difficulty"></div>
@@ -156,6 +180,7 @@
 <p class="tip">Applying a different circuit restarts the race.</p>
     </section>
     <section id="pit-4" class="pit-page" hidden>
+    <button data-act="bay-restore" hidden>Prism Bay Max is on · Restore current settings</button>
     <h2>QUALITY</h2>
     <div class="row quality"></div>
     </section>
@@ -224,6 +249,12 @@
         <button data-act="launch" hidden>START RACE</button>
         <button data-act="leave" class="leave" hidden>LEAVE ROOM</button>
       </div>
+    </section>
+    <section id="pit-9" class="pit-page" hidden>
+      <h2>FREE DRIVE / GRAPHICS</h2>
+      <button data-bay="current"><span><b>Current</b><small></small></span></button>
+      <button data-bay="max"><span><b>Max Quality</b><small>Ultra · Full · 100% · 4× MSAA</small></span></button>
+      <p class="tip">Choose a setting to drive. Max adds full bloom and shadows and may lower FPS. Your circuit settings stay the same.</p>
     </section>
   </div>
 </div>
