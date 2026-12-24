@@ -24,6 +24,9 @@ html, body { width: var(--game-width, 100%); height: var(--game-height, 100%); }
 }
 #fullscreen-button, #tilt-settings { display: none; }
 body.touch-device #fullscreen-button, body.touch-device #tilt-settings { display: block; }
+/* Phones: no split screen, no Prism Bay. */
+body.touch-device #menu .bay-split, body.touch-device [data-mode="coop"], body.touch-device [data-mode="free"] { display: none !important; }
+body.touch-device .row:has(> [data-mode="free"]) { display: none !important; }
 body.touch-device { --t-unit: 152px; --t-inset: 18px; }
 body.touch-device #game-actions { right: max(calc(var(--t-inset) + var(--t-unit) * .66 + 8px), env(safe-area-inset-right)); white-space: nowrap; }
 #display-status { position: absolute; right: 0; top: 50px; max-width: 260px; white-space: normal; background: var(--panel); font-size: 12px; }
@@ -721,6 +724,18 @@ body.menu-open #hud,body.menu-open #speed-lines {visibility:hidden}
   #menu .pit-actions button {min-height:40px;padding:6px}
   #menu [data-act=resume] {grid-column:auto}
 }
+/* Phones held sideways: keep Resume / Restart / Exit on screen without scrolling. */
+@media(min-width:500px) and (max-height:420px) {
+  #menu {--pit-gap:5px;--pit-pad:7px;padding-block:4px}
+  .pit-head {height:36px}
+  #menu .pit-scene {min-height:60px}
+  .pit-timing {padding:2px 0}
+  #menu .race-links button {padding:3px 4px;gap:2px}
+  #menu .race-links svg {width:16px;height:16px}
+  #menu .pit-settings button {min-height:32px;padding:2px 4px}
+  #menu .pit-actions button {min-height:36px;padding:4px}
+  .pit-actions {position:sticky;bottom:0;z-index:2}
+}
 @media(min-width:500px) and (max-height:345px) {
   #menu {--pit-gap:5px;--pit-pad:7px;padding-block:4px}
   .pit-head {height:41px}
@@ -844,3 +859,69 @@ body.touch-device #hud.free-drive #p1-speed{--dial:clamp(88px,23vh,122px);bottom
 
 .bay-scale{display:none}
 #hud.free-drive .bay-scale{display:block;position:absolute;inset:0;width:100%;height:100%;color:#bdccde}
+
+/* Thumb zones for phones and tablets */
+#touch-ui {
+  --edge:max(var(--t-inset),env(safe-area-inset-right));
+  --base:max(var(--t-inset),env(safe-area-inset-bottom));
+}
+.t-arrows {display:none;position:absolute;left:max(var(--t-inset),env(safe-area-inset-left));bottom:var(--base);gap:10px}
+.arrow-mode .t-wheel {display:none}
+.arrow-mode .t-arrows {display:flex}
+.t-arrows .t-btn {
+  width:calc(var(--t-unit)*.62);height:calc(var(--t-unit)*.7);
+  background:linear-gradient(#164259e0,#091729eb);color:#82faff;
+  border:2px solid #47e8ffa1;border-radius:24%;font-size:calc(var(--t-unit)*.24)
+}
+.t-arrows .held {background:#158097;color:white}
+#touch-ui .t-nitro,.t-drift {
+  position:absolute;top:auto;bottom:calc(var(--base) + var(--t-unit)*.84 + 9px);
+  height:clamp(46px,calc(var(--t-unit)*.41),78px);width:calc(var(--t-unit)*.72);border-radius:18px;
+  font-size:clamp(12px,calc(var(--t-unit)*.083),17px);pointer-events:auto
+}
+#touch-ui .t-nitro {right:var(--edge)}
+.t-drift {right:calc(var(--edge) + var(--t-unit)*.8);background:linear-gradient(#ffe798,#ffa72e)}
+#touch-ui .t-toggles {
+  flex-direction:row;top:max(61px,calc(env(safe-area-inset-top) + 52px));
+  right:var(--edge);bottom:auto;gap:5px
+}
+.t-toggles .t-mini {min-width:54px;min-height:42px;font-size:clamp(11px,1.5vw,15px);padding:5px 8px}
+body.touch-device #game-actions {right:max(var(--t-inset),env(safe-area-inset-right))}
+body.touch-device #fps-meter:not([hidden]):not(:empty) {top:110px}
+body.touch-device #p1-speed,body.touch-device #hud.free-drive #p1-speed {left:50%;right:auto;transform:translateX(-50%)}
+body.touch-device #radar {left:calc(max(var(--t-inset),env(safe-area-inset-left)) + var(--t-unit)*1.24 + 20px)}
+@media (max-width:1050px) {
+  body.touch-device #race-info {display:grid;grid-template-columns:auto auto;gap:3px;left:max(8px,env(safe-area-inset-left))}
+  body.touch-device #race-info .pill {font-size:12px;min-width:0;padding:5px 7px;gap:4px}
+  body.touch-device #race-info .pill b {font-size:14px}
+}
+@media (max-height:350px) {
+  body.touch-device,#touch-ui {--t-unit:110px;--t-inset:8px}
+  .t-toggles .t-mini {min-height:38px}
+  body.touch-device #p1-speed {scale:.8;transform-origin:0 100%}
+}
+body.touch-device #hud.free-drive #p1-speed {
+  left:max(12px,env(safe-area-inset-left));top:54px;bottom:auto;transform:none;
+}
+@media (min-width:740px) and (orientation:landscape) {
+  body.touch-device #hud.free-drive #p1-speed {
+    left:auto;right:calc(max(var(--t-inset),env(safe-area-inset-right)) + var(--t-unit)*1.64 + 12px);
+    top:auto;bottom:max(8px,env(safe-area-inset-bottom))
+  }
+  body.touch-device #radar {display:block;width:clamp(78px,18vh,120px);height:clamp(78px,18vh,120px)}
+  body.touch-device #radar canvas {width:100%!important;height:100%!important}
+}
+@media (max-width:739px) { body.touch-device #radar {display:none} }
+
+/* Phone pad: left thumb ◀ ▶, right thumb ▼ ▲, NITRO over gas, HANDBRAKE over brake. */
+.t-arrows .t-btn { width: calc(var(--t-unit) * .74); height: calc(var(--t-unit) * .78); font-size: calc(var(--t-unit) * .3); }
+.t-pedals .t-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.t-pedals .t-brake { width: calc(var(--t-unit) * .72); height: calc(var(--t-unit) * .72); }
+.t-pedals b { font-size: calc(var(--t-unit) * .28); line-height: 1; }
+.t-pedals i { font-size: max(10px, calc(var(--t-unit) * .085)); font-style: normal; line-height: 1; }
+#touch-ui .t-nitro { width: calc(var(--t-unit) * .84); }
+#touch-ui .t-drift { width: calc(var(--t-unit) * .72); right: calc(var(--edge) + var(--t-unit) * .92); padding: 0; letter-spacing: 0; font-size: clamp(10px, calc(var(--t-unit) * .083), 13px); }
+body.touch-device:has(.arrow-mode) #radar { left: calc(var(--t-inset) + var(--t-unit) * 1.48 + 24px); }
+/* Button layout: speed dial sits between the radar and the brake pedal. */
+body.touch-device:has(.arrow-mode) #p1-speed,
+body.touch-device:has(.arrow-mode) #hud.free-drive #p1-speed { left: calc(50% + 34px); right: auto; transform: translateX(-50%); }

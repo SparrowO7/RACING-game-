@@ -121,11 +121,15 @@ export function buildDistrict(group, track, theme, quality, glows) {
     // One InstancedMesh per rock strata layer: 3 draw calls instead of ~174.
     const geometry = new THREE.CylinderGeometry(0.65, 1, 1, 7, 1);
     const mesas = [[], [], []], dummy = new THREE.Object3D();
+    // SAMPLE: detailed cliffs on the first part of the lap only.
+    const CLIFF_FROM = 0.07, CLIFF_TO = 0.25, realRocks = quality.id !== 'low';
+    if (realRocks) buildCliffs(group, track, anchor, CLIFF_FROM, CLIFF_TO);
     for (let i = 0; i < 58; i++) {
       if (i < 4) continue; // leave room for the starting grandstands
       const a = anchor(i / 58, track.width / 2 + 24 + random() * 30, 17);
       if (!a) continue;
       const height = 16 + random() * 45, width = 9 + random() * 8;
+      if (realRocks && i / 58 < CLIFF_TO) continue; // the detailed cliffs stand here
       for (let layer = 0; layer < 3; layer++) {
         dummy.position.set(a.x, height * (layer + 0.5) / 3, a.z); dummy.rotation.set(0, i * 0.8, 0);
         dummy.scale.set(width * (1 - layer * 0.16), height / 3, width * (1 - layer * 0.12));
@@ -224,4 +228,101 @@ export function buildDistrict(group, track, theme, quality, glows) {
   for (const mat of [concrete, metal, pale, glass, wood, gold, ...colors, ...rock, glow, warm, tail, tyre]) {
     if (!batches.has(mat) && !group.getObjectsByProperty('material', mat).length) mat.dispose();
   }
+}
+
+// ---- Razor Pass cliffs -------------------------------------------------
+// Two shared rock shapes, instanced: 2 draw calls for the whole section.
+// Layers and shading are baked into vertex colours, so no extra lights or maps.
+function buildCliffs(group, track, anchor, from, to) {
+  let seed = 7331;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, map: rockTexture(rnd) });
+  const lists = [[], []], dummy = new THREE.Object3D();
+  const put = (a, r, h, sink) => {
+    dummy.position.set(a.x, -sink, a.z);
+    dummy.rotation.set(0, rnd() * Math.PI * 2, 0);
+    dummy.scale.set(r, h, r * (0.8 + rnd() * 0.2));
+    dummy.updateMatrix();
+    lists[rnd() < 0.5 ? 0 : 1].push(dummy.matrix.clone());
+  };
+  const half = track.width / 2, steps = Math.round(track.length * (to - from) / 17);
+  for (let k = 0; k < steps; k++) {
+    const f = from + (to - from) * (k + rnd() * 0.4) / steps;
+    for (const inside of [false, true]) {
+      const r = 10 + rnd() * 5, a = anchor(f, half + r * 1.15 + 6 + rnd() * 6, r * 1.15, inside);
+      if (a) put(a, r, (inside ? 9 : 17) + rnd() * (inside ? 9 : 22), 0.5);
+      // Fallen boulders at the foot of the wall.
+      const b = 0.9 + rnd() * 1.8, c = anchor(f + 0.003, half + b + 4 + rnd() * 4, b * 1.2, inside);
+      if (c) put(c, b, b * (1 + rnd() * 0.5), b * 0.25);
+    }
+  }
+  lists.forEach((list, v) => {
+    if (!list.length) return;
+    const mesh = new THREE.InstancedMesh(cliffGeometry(v * 37.7), material, list.length);
+    list.forEach((m, i) => mesh.setMatrixAt(i, m));
+    mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere();
+    mesh.name = 'razor-cliffs'; mesh.castShadow = true; mesh.receiveShadow = true;
+    group.add(mesh);
+  });
+}
+
+function valueNoise(x, y, z) {
+  const hash = (a, b, c) => { const n = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453; return n - Math.floor(n); };
+  const X = Math.floor(x), Y = Math.floor(y), Z = Math.floor(z);
+  const ease = t => t * t * (3 - 2 * t), mix = (a, b, t) => a + (b - a) * t;
+  const u = ease(x - X), v = ease(y - Y), w = ease(z - Z);
+  const row = (j, k) => mix(hash(X, Y + j, Z + k), hash(X + 1, Y + j, Z + k), u);
+  return mix(mix(row(0, 0), row(1, 0), v), mix(row(0, 1), row(1, 1), v), w);
+}
+
+// Unit rock: radius about 1, y from 0 to 1.
+function cliffGeometry(offset) {
+  const geo = new THREE.CylinderGeometry(1, 1, 1, 20, 12, false), pos = geo.attributes.position;
+  const colours = new Float32Array(pos.count * 3), c = new THREE.Color();
+  const bands = [0x7a4030, 0xa65f40, 0xc98d62, 0x9a5138, 0xb87850, 0xd6a578, 0xa86245].map(h => new THREE.Color(h));
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = pos.getZ(i), h = pos.getY(i) + 0.5, rim = Math.hypot(x, z);
+    const gully = valueNoise(x * 2.6 + offset, h * 0.7, z * 2.6 + 9);
+    const chip = valueNoise(x * 5 + offset, h * 9, z * 5 + 3);
+    const ledge = valueNoise(offset, h * 6, 5);
+    // Steep walls with ledges, wider at the foot, cut by vertical gullies.
+    const r = 1.02 - 0.3 * h + 0.16 * Math.pow(1 - h, 4) + (ledge - 0.5) * 0.2 + (gully - 0.5) * 0.5 + (chip - 0.5) * 0.14;
+    const top = h > 0.99;
+    const y = h + (top ? (gully - 0.6) * 0.22 : 0) + (h > 0.01 && !top ? (chip - 0.5) * 0.05 : 0);
+    pos.setXYZ(i, x * r, y, z * r);
+    const t = Math.min(0.999, Math.max(0, h * 0.94 + (gully - 0.5) * 0.08)) * (bands.length - 1), b = Math.floor(t);
+    const blend = Math.min(1, Math.max(0, (t - b - 0.3) * 2.5));
+    c.copy(bands[b]).lerp(bands[b + 1], blend);
+    // Baked shade: dark in gullies and near the ground, dusty on top.
+    const shade = (0.5 + 0.5 * Math.min(1, h * 3.5)) * (0.55 + 0.65 * gully) * (0.85 + 0.3 * chip);
+    c.multiplyScalar(top && rim < 0.99 ? 1.05 : shade * 1.12);
+    colours.set([c.r, c.g, c.b], i * 3);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 4, uv.getY(i) * 2);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// One small grey grain texture (128 x 128) with thin layers and cracks.
+function rockTexture(rnd) {
+  const n = 128, data = new Uint8Array(n * n * 4);
+  const layers = Array.from({ length: n }, () => rnd());
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const a = x / n * Math.PI * 2, wx = Math.cos(a) * 3 + 20, wz = Math.sin(a) * 3 + 20;
+    const bend = Math.round(valueNoise(wx, 2, wz) * 10);
+    const layer = layers[(y + bend) % n], patch = valueNoise(wx * 3, Math.abs(y - n / 2) / 7, wz * 3);
+    const crack = valueNoise(wx * 4, Math.abs(y - n / 2) / 40, wz * 4 + 7);
+    let v = 205 + (layer - 0.5) * 46 + (patch - 0.5) * 60 + (rnd() - 0.5) * 34;
+    if (Math.abs(crack - 0.5) < 0.025) v *= 0.68;
+    v = Math.max(60, Math.min(255, v));
+    data.set([v, v, v, 255], (y * n + x) * 4);
+  }
+  const texture = new THREE.DataTexture(data, n, n);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.magFilter = THREE.LinearFilter; texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true; texture.anisotropy = 4;
+  texture.colorSpace = THREE.SRGBColorSpace; texture.needsUpdate = true;
+  return texture;
 }

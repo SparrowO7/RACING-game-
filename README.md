@@ -33,7 +33,7 @@ npm run build        # packaged Windows installer in dist/
 
 | Action | Player 1 | Player 2 | Touch |
 | --- | --- | --- | --- |
-| Drive / steer | `W A S D` | Arrow keys | left thumb pad |
+| Drive / steer | `W A S D` or arrows outside split screen | Arrow keys | wheel, arrows or tilt |
 | Handbrake (drift) | `Space` | `Right-Shift` | DRIFT |
 | Nitrous | `Left-Shift` | `Numpad 0` | NOS |
 | Slow-mo | `C` | — | — |
@@ -44,7 +44,9 @@ npm run build        # packaged Windows installer in dist/
 Tap the handbrake to swing the tail out, then hold the slide with counter-steer and
 throttle — grip returns as the slip angle comes down. Shift up to unlock more speed.
 
-Mobile: drag the wheel left/right; dragging outside it stays captured until release.
+Mobile: choose Wheel or Arrows under Driving. Dragging outside the wheel stays captured until release.
+Gentle, Normal and Quick adjust tilt sensitivity. Thumb input temporarily overrides tilt.
+Hold DRIFT for the handbrake or NITRO for boost while steering.
 MENU / PAUSE is always available, including during the countdown. Resume continues the
 race, Restart resets it, and Exit to Menu discards the race and waits for Start Race.
 Returning from another app leaves the race paused. Portrait also suspends gameplay.

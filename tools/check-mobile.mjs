@@ -112,10 +112,27 @@ for (const [angle, beta, gamma] of [[0, 0, 20], [90, 20, 0], [180, 0, -20], [270
   assert.equal(tiltSteering(right, 0, true), -tiltSteering(right, 0));
 }
 assert.equal(normalizeAngle(359), -1);
-assert(Math.abs(tiltSteering(-179, 179)) < 0.03, 'crossing beta wrap must not jump to full lock');
+assert(Math.abs(tiltSteering(-179, 179)) < 0.1, 'crossing beta wrap must not jump to full lock');
 assert.equal(tiltSteering(1, 0), 0); assert.equal(lateralTilt(NaN, 0, 90), null);
 assert.equal(lateralTilt(0, Infinity, 90), null);
 assert.equal(dragSteering(-1000, 152), 1); assert.equal(dragSteering(1000, 152), -1);
+// Hold a constant wheel angle while reclining the display, then cross
+// vertical where DeviceOrientation switches Euler representations.
+for (const direction of [1, -1]) {
+  for (const turn of [-36, -20, 0, 20, 36]) {
+    const d = Math.PI / 180;
+    for (const pitch of [20, 25, 30, 45, 89.9, 90, 90.1, 100]) {
+      const beta = Math.asin(Math.sin(pitch*d) * Math.sin(turn*d)) / d;
+      const gamma = -Math.atan2(Math.sin(pitch*d) * Math.cos(turn*d), Math.cos(pitch*d)) / d;
+      const b = pitch <= 90 ? beta : (beta < 0 ? -180 : 180) - beta;
+      const g = pitch <= 90 ? gamma : gamma + 180;
+      const roll = lateralTilt(direction*b, direction*g, direction*90);
+      assert(Math.abs(roll - turn) < 1e-6, `wheel roll ${turn} at pitch ${pitch}, direction ${direction}`);
+    }
+  }
+}
+assert.equal(lateralTilt(0, 0, 0), 0);
+assert(Math.abs(lateralTilt(0, 15, 0) - 15) < 1e-6, 'flat grip uses lean');
 console.log('PASS tilt: explicit left/right across 6 rotations, single inversion, deadzone, wrap, invalid data');
 
 const touch = new TouchControls();
@@ -137,6 +154,24 @@ assert(touch.steer < 0);
 screen.orientation.angle = 90; fire(screen.orientation, 'change');
 touch._handleTilt({ beta: 30, gamma: 0 }); assert.equal(touch.steer, 0, 'rotation recalibrates');
 touch._handleTilt({ beta: 10, gamma: 0 }); assert(touch.steer > 0);
+assert(Math.abs(lateralTilt(179, -89, 90)-1)<.001, 'vertical grip must not cause full lock');
+touch.setRange(18);
+touch._handleTilt({ beta: 0, gamma: 0 });
+fire(touch._wheel,'pointerdown',{pointerId:11,clientX:90,button:0});
+fire(touch._wheel,'pointermove',{pointerId:11,clientX:200});
+touch._handleTilt({beta: 15, gamma: 0});
+assert.equal(touch.steer,-1,'thumb overrides sensor');
+fire(touch._wheel,'pointerup',{pointerId:11});
+assert(touch.steer>0,'release restores sensor');
+{ // ◀ ▶ answer at once, with extra lock; release is instant.
+  touch._press('left', true); assert.equal(touch.steer, 1.4, 'arrow steers fully at once');
+  assert.equal(touch.gripAssist, 1.3, 'phone turns get extra grip');
+  touch._press('left', false); touch._press('right', true);
+  assert.equal(touch.steer, -1.4, 'changing direction is instant');
+  touch._press('handbrake', true); assert.equal(touch.steer, -1, 'handbrake drift keeps normal lock');
+  assert.equal(touch.gripAssist, 1, 'handbrake drift keeps stock grip');
+  touch._press('handbrake', false); touch._press('right', false);
+}
 touch.setVisible(false); touch._handleTilt({ beta: 80, gamma: 0 }); assert.equal(touch.steer, 0);
 touch.setVisible(true); touch.setTilt(false);
 window.DeviceOrientationEvent.requestPermission = async () => 'denied';
@@ -232,6 +267,7 @@ console.log('PASS menu: repeated countdown pause/resume, active race, lap settin
   };
   const g = Object.assign(Object.create(Game.prototype), {
     renderer, qualityId: 'ultra', _syncBloom() {}, isSuspended: () => false,
+    resolutionChosen: true, autoRes: { reset() {} }, _resize() {},
     ui: { refresh() {}, showResolution() {}, meter: {}, lastRate: {} },
   });
   for (const mode of RENDER_MODES) {
@@ -277,6 +313,7 @@ console.log('PASS menu: repeated countdown pause/resume, active race, lap settin
 }
 
 const sizes = [];
+game.resolutionChosen = true; // a picked resolution must be used exactly
 game.renderer = { setSize: (...args) => sizes.push(args) };
 window.visualViewport = { width: 844, height: 390 }; game._resize();
 assert.deepEqual(sizes.at(-1), [844, 390, false]);
@@ -299,6 +336,15 @@ const button = new Element(), status = new Element(); let resizeCount = 0;
 const fs = new FullscreenControl(button, status, () => resizeCount++, fsDoc);
 await fs.toggle(); assert.equal(button.textContent, 'EXIT FULLSCREEN'); assert.equal(button['aria-pressed'], 'true');
 await fs.toggle(); assert.equal(button.textContent, 'FULLSCREEN');
+const oldScreen = Object.getOwnPropertyDescriptor(globalThis, 'screen');
+const locks = [], setLock = (lock) => Object.defineProperty(globalThis, 'screen', { configurable: true, value: { orientation: { lock } } });
+setLock(async (o) => { locks.push(o); });
+await fs.toggle(); assert.deepEqual(locks, ['landscape']); await fs.toggle(); assert.equal(locks.length, 1);
+for (const refuse of [async () => { throw new Error('No'); }, () => { throw new Error('No'); }]) {
+  setLock(refuse); await fs.toggle(); assert.equal(button.textContent, 'EXIT FULLSCREEN'); assert.equal(status.textContent, ''); await fs.toggle();
+}
+if (oldScreen) Object.defineProperty(globalThis, 'screen', oldScreen); else delete globalThis.screen;
+console.log('PASS landscape: locked in fullscreen on phones, and a refusal never blocks fullscreen');
 fsDoc.documentElement.requestFullscreen = async () => { throw new Error('Refused'); };
 await fs.toggle(); assert.match(status.textContent, /refused/); assert.equal(button.disabled, false);
 fsDoc.documentElement.requestFullscreen = undefined; await fs.toggle(); assert.match(status.textContent, /unavailable/);

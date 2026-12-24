@@ -13,7 +13,7 @@ export const QUALITY = {
   low: {
     id: 'low',
     name: 'Low',
-    pixelRatio: 1,
+    pixelRatio: 1.5,      // 1 is a blur on a 3x phone; auto resolution steps in if this is too much
     shadows: false,
     shadowMap: 512,
     skyline: 22,          // distant silhouette buildings

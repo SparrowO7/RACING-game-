@@ -292,6 +292,12 @@ function fitRunningGear(car, hero) {
   car._disposables.push(rim);
   const old=[tyres.geometry,rims.geometry,tyres.material];
   const kit=car.isPlayer ? detailedWheels(car,rig,tyres,tyre) : null;
+  if(car.isPlayer && rims.material.isMaterial){
+    // Neutral machined silver, so the sky does not tint the alloys purple.
+    const alloy=rims.material.clone();
+    alloy.color.set(0xd3d5d6);alloy.metalness=.4;alloy.roughness=.27;alloy.envMapIntensity=.32;
+    rims.material=alloy;car._disposables.push(alloy);
+  }
   const positions=car._wheels.map(w=>w.parent.position.clone());
   const oldRadius=car._wheelR;
   let active=false;
@@ -358,8 +364,8 @@ function cityFinish(car) {
     beads.wrapS=beads.wrapT=THREE.RepeatWrapping;
     car._disposables.push(beads);
   }
-  function finish(mat,gain){
-    mat.customProgramCacheKey=()=> 'bay-clearcoat-'+gain+(beads?'-rain':'');
+  function finish(mat,gain,paint=false){
+    mat.customProgramCacheKey=()=> 'bay-finish2-'+gain+(paint?'-paint':'')+(beads?'-rain':'');
     mat.onBeforeCompile=shader=>{
       if(beads){
         shader.uniforms.beadMap={value:beads};
@@ -379,15 +385,33 @@ function cityFinish(car) {
         vec3 wp = (vec4(-vViewPosition,0.) * viewMatrix).xyz + cameraPosition;
         float phase=dot(wp.xz,vec2(.0032,.0046));
         vec2 cityUV=vec2(atan(rv.z,rv.x)*.159155+phase,.17+rv.y*.85);
-        outgoingLight+=texture2D(bayStrip,cityUV).rgb * bayNight * ${gain} * smoothstep(-.14,.06,rv.y);
+        // Real lacquer and glass reflect little face-on and a lot at the edges.
+        float ndv=clamp(dot(normal,normalize(vViewPosition)),0.,1.);
+        float edge=pow(1.-ndv,3.);
+        ${paint?`// Deeper colour as panels turn away, and shade under the sills.
+        float up=inverseTransformDirection(normal,viewMatrix).y;
+        outgoingLight*=mix(.68,1.04,smoothstep(0.,.75,ndv))*mix(.5,1.,smoothstep(-.8,.05,up));`:''}
+        outgoingLight+=texture2D(bayStrip,cityUV).rgb * bayNight * ${gain} * (.5+1.6*edge) * smoothstep(-.14,.06,rv.y);
         #include <opaque_fragment>`);
     };
     mat.needsUpdate=true;
     return mat;
   }
   car._bayNight={value:car.nightLevel??1};
-  finish(car.paintMat,.24);
-  const glass=finish(new THREE.MeshStandardMaterial({color:0x1b3048,metalness:.28,roughness:.13,envMapIntensity:1.8}),.55);
+  finish(car.paintMat,.24,true);
+  // Clear lamp lenses: a hot centre that falls off toward the rim.
+  for(const lamp of [car.headMat,car.tailMat]){
+    if(!lamp)continue;
+    lamp.roughness=.16;
+    lamp.customProgramCacheKey=()=> 'lamp-lens';
+    lamp.onBeforeCompile=shader=>{
+      shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',`
+        #include <emissivemap_fragment>
+        totalEmissiveRadiance*=.8+1.*pow(clamp(dot(normal,normalize(vViewPosition)),0.,1.),2.);`);
+    };
+    lamp.needsUpdate=true;
+  }
+  const glass=finish(new THREE.MeshStandardMaterial({color:0x1b3048,metalness:.28,roughness:.13,envMapIntensity:1.8}),.7);
   car._disposables.push(glass);
   return glass;
 }

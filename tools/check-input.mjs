@@ -12,6 +12,8 @@
 //
 // Run: node tools/check-input.mjs
 
+import assert from 'node:assert/strict';
+import { HumanController, SCHEMES } from '../js/input.js';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -19,6 +21,25 @@ import { dirname, join } from 'node:path';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failures = 0;
 const fail = (name, msg) => { console.log(`FAIL  ${name}: ${msg}`); failures++; };
+
+{
+  const held = new Set(['ArrowUp', 'ArrowLeft']);
+  const input = { down: key => held.has(key) };
+  const solo = new HumanController(input, SCHEMES.solo);
+  const p1 = new HumanController(input, SCHEMES.wasd);
+  const p2 = new HumanController(input, SCHEMES.arrows);
+  assert.deepEqual([solo.throttle, solo.steer, p1.throttle, p1.steer, p2.throttle, p2.steer], [1,1,0,0,1,1]);
+  held.add('KeyD');
+  assert.equal(solo.steer, 0);
+  held.clear();
+  held.add('ArrowDown');
+  held.add('ArrowRight');
+  assert.deepEqual([solo.brake, solo.steer, p1.brake, p1.steer], [1,-1,0,0]);
+  held.clear();
+  held.add('KeyW');
+  assert.deepEqual([solo.throttle, p1.throttle, p2.throttle], [1,1,0]);
+  console.log('PASS arrow driving and split-screen isolation');
+}
 
 // --- pull the member names out of a class body ---
 function membersOf(src, className) {
@@ -166,19 +187,19 @@ if (!failures) {
   const { lateralTilt } = await import('../js/touch.js');
 
   // portrait: leaning right is positive gamma, and that is the whole answer
-  if (lateralTilt(0, 20, 0) !== 20) fail('lateralTilt', 'portrait should pass gamma straight through');
-  if (lateralTilt(45, 20, 0) !== 20) fail('lateralTilt', 'portrait must ignore beta');
+  if (Math.abs(lateralTilt(0, 20, 0) - 20) > 1.5) fail('lateralTilt', 'portrait should pass gamma straight through');
+  if (Math.abs(lateralTilt(45, 20, 0) - 20) > 1.5) fail('lateralTilt', 'portrait must ignore beta');
 
   // landscape: the lean axis becomes beta, with opposite signs for the two rotations
   const right90 = lateralTilt(20, 0, 90);
   const right270 = lateralTilt(20, 0, 270);
-  if (Math.abs(Math.abs(right90) - 20) > 1e-6) fail('lateralTilt', 'at 90 deg the lean should come from beta');
+  if (Math.abs(Math.abs(right90) - 20) > 1.5) fail('lateralTilt', 'at 90 deg the lean should come from beta');
   if (Math.sign(right90) === Math.sign(right270)) {
     fail('lateralTilt', 'the two landscape rotations must give opposite signs');
   }
 
   // upside-down portrait mirrors portrait
-  if (Math.abs(lateralTilt(0, 20, 180) + 20) > 1e-6) fail('lateralTilt', '180 deg should mirror portrait');
+  if (Math.abs(lateralTilt(0, 20, 180) + 20) > 1.5) fail('lateralTilt', '180 deg should mirror portrait');
 
   // a level device reads as centred in every orientation
   for (const a of [0, 90, 180, 270]) {

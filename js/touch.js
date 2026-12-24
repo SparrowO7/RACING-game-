@@ -17,38 +17,46 @@
 import { haptic } from './haptics.js';
 
 const TILT_RANGE = 26;      // degrees of tilt for full lock
-const TILT_DEADZONE = 1.5;  // degrees ignored around the calibrated centre
+const TILT_DEADZONE = 2.5;  // degrees ignored around the calibrated centre (hand shake)
+const TILT_CENTRE_MS = 300; // average this long to find the centre, not one reading
 const TILT_TIMEOUT = 1400;  // ms to wait for a first sensor reading before giving up
 
-// Lateral ("lean") tilt in SCREEN space, from the device-frame angles.
-//
-// beta is rotation about the device's X axis and gamma about its Y axis, both fixed to the
-// hardware — so which one means "lean left/right" depends on how the screen is rotated
-// relative to the device. Projecting the (gamma, beta) pair into screen orientation
-// handles every case with one expression instead of a branch per orientation, which is
-// where sign mistakes hide. At angle 0 this is just gamma, as it should be in portrait.
+// Project gravity onto the screen before measuring roll. The Euler angles
+// can flip at vertical while these components stay continuous.
 export function lateralTilt(beta, gamma, angle) {
   if (![beta, gamma, angle].every(Number.isFinite)) return null;
-  const rad = (normalizeAngle(angle) * Math.PI) / 180;
-  // Screen angle is counter-clockwise from the natural orientation. At 90 degrees
-  // positive beta lowers the screen's right edge, so it must mean screen-right lean.
-  return gamma * Math.cos(rad) + beta * Math.sin(rad);
+  const toRad = Math.PI / 180;
+  const b = beta * toRad, g = gamma * toRad, rad = normalizeAngle(angle) * toRad;
+  const x = Math.cos(b) * Math.sin(g), y = Math.sin(b);
+  const cos = Math.cos(rad), sin = Math.sin(rad);
+  const side = x * cos + y * sin;
+  const down = Math.abs(y * cos - x * sin);
+  const roll = Math.atan2(side, down);
+  // Near flat, screen-down gravity is too weak for reliable wheel steering.
+  // Fade into sideways lean, with zero slope at both ends of the blend.
+  if (down >= 0.27) return roll / toRad;
+  const lean = Math.asin(Math.max(-1, Math.min(1, side)));
+  const t = Math.max(0, (down - 0.06) / (0.27 - 0.06));
+  return (lean + (roll - lean) * t * t * (3 - 2 * t)) / toRad;
 }
 
 export function normalizeAngle(angle) { return ((angle + 180) % 360 + 360) % 360 - 180; }
 
-export function tiltSteering(raw, zero, invert = false) {
+export function tiltSteering(raw, zero, invert = false, range = TILT_RANGE) {
   if (![raw, zero].every(Number.isFinite)) return 0;
   let delta = normalizeAngle(raw - zero);
   delta = Math.sign(delta) * Math.max(0, Math.abs(delta) - TILT_DEADZONE);
   if (delta === 0) return 0;
-  const value = Math.max(-1, Math.min(1, delta / TILT_RANGE));
-  return invert ? value : -value; // physics: left positive, right negative; invert once
+  const value = Math.max(-1, Math.min(1, delta / (range - TILT_DEADZONE)));
+  const response = Math.sign(value) * Math.abs(value) ** 1.1; // nearly linear: calm centre, full lock at range
+  return invert ? response : -response; // physics: left positive, right negative; invert once
 }
 
 export function dragSteering(deltaX, wheelWidth) {
   const travel = Math.max(48, Math.min(90, wheelWidth * 0.42));
-  return Math.max(-1, Math.min(1, -deltaX / travel));
+  if (Math.abs(deltaX) <= 3) return 0;
+  const amount = Math.min(1, (Math.abs(deltaX)-3)/(travel-3));
+  return -Math.sign(deltaX) * amount * (.72 + .28 * amount);
 }
 
 // The screen's rotation, preferring the modern API and falling back to the deprecated one.
@@ -70,9 +78,16 @@ export function tiltBlockedReason() {
   return null;
 }
 
+// Phones ask for more lock than a keyboard, so a press or a tilt is felt at once.
+const STEER_BOOST = 1.4;
+const TILT_BOOST = 1.2; // tilt is already proportional, so it needs less than the arrows
+
 export class TouchControls {
   constructor(opts = {}) {
     this.autoShift = opts.autoShift !== false;
+    this._onGear = opts.onGear;
+    this._left = this._right = false;
+    this._range = TILT_RANGE;
     this.tiltEnabled = false;
 
     this._steer = 0;
@@ -102,6 +117,16 @@ export class TouchControls {
     this._root = this._build();
     document.body.appendChild(this._root);
     this._bind();
+    this.setAutoShift(this.autoShift);
+    // Buttons are the default. The old 'nsr.touch' key was written at every
+    // start-up, so it never recorded a real choice and is ignored.
+    let arrows = true;
+    try {
+      arrows = localStorage.getItem('nsr.touchLayout') !== 'wheel';
+      this._range = Number(localStorage.getItem('nsr.tiltRange')) || TILT_RANGE;
+    } catch {}
+    this.setArrows(arrows);
+    this.setRange(this._range);
   }
 
   _build() {
@@ -116,6 +141,11 @@ export class TouchControls {
         </div>
       </div>
 
+      <div class="t-arrows">
+        <button class="t-btn t-left" data-btn="left" aria-label="Steer left">◀&#xFE0E;</button>
+        <button class="t-btn t-right" data-btn="right" aria-label="Steer right">▶&#xFE0E;</button>
+      </div>
+      <button class="t-btn t-drift" data-btn="handbrake">HANDBRAKE</button>
       <button class="t-nitro" data-btn="nos"><span>NITRO</span></button>
 
       <div class="t-toggles">
@@ -126,8 +156,8 @@ export class TouchControls {
       </div>
 
       <div class="t-pedals">
-        <button class="t-btn t-brake" data-btn="brake">BRAKE</button>
-        <button class="t-btn t-accel" data-btn="throttle">ACCEL</button>
+        <button class="t-btn t-brake" data-btn="brake" aria-label="Brake and reverse"><b>▼&#xFE0E;</b><i>BRAKE</i></button>
+        <button class="t-btn t-accel" data-btn="throttle" aria-label="Accelerate"><b>▲&#xFE0E;</b><i>GAS</i></button>
       </div>`;
 
     this._dial = root.querySelector('.t-wheel-dial');
@@ -149,12 +179,13 @@ export class TouchControls {
   _bind() {
     // --- drag steering on the wheel ---
     const onDown = (e) => {
-      if (!this._active || this.tiltEnabled || this._steerPointer !== null || e.button > 0) return;
+      if (!this._active || this._steerPointer !== null || e.button > 0) return;
       this._steerPointer = e.pointerId;
       this._steerOrigin = e.clientX;
       this._steerWidth = this._wheel.getBoundingClientRect().width;
       this._wheel.setPointerCapture(e.pointerId);
       this._wheel.classList.add('active');
+      this._setSteer(0);
       e.preventDefault();
     };
     const onMove = (e) => {
@@ -168,7 +199,7 @@ export class TouchControls {
       this._steerPointer = null;
       if (this._wheel.hasPointerCapture(e.pointerId)) this._wheel.releasePointerCapture(e.pointerId);
       this._dragSteer = 0;
-      this._setSteer(0);
+      this._setSteer(this._tiltSteer);
       this._wheel.classList.remove('active');
     };
 
@@ -185,29 +216,39 @@ export class TouchControls {
     this._btnHandlers = [];
     for (const btn of this._root.querySelectorAll('[data-btn]')) {
       const kind = btn.dataset.btn;
+      const steering = kind === 'left' || kind === 'right';
+      const slide = (e) => this._slideSteer(e);
       const down = (e) => {
         if (!this._active || e.button > 0) return;
         btn.setPointerCapture(e.pointerId);
         btn.classList.add('held');
         this._buttons.set(e.pointerId, btn);
-        this._press(kind, true);
+        // Non-mouse activation starts on pointerup for permission prompts.
+        if (kind !== 'tilt') this._press(kind, true);
         e.preventDefault();
       };
       const up = (e) => {
-        if (this._buttons.get(e.pointerId) !== btn) return;
+        const current = this._buttons.get(e.pointerId);
+        if (current !== btn) {
+          // The thumb slid to the other arrow while this one kept the capture.
+          if (steering && current) this._releaseSteer(e.pointerId, current);
+          return;
+        }
         this._buttons.delete(e.pointerId);
         if (btn.hasPointerCapture(e.pointerId)) btn.releasePointerCapture(e.pointerId);
         if (![...this._buttons.values()].includes(btn)) {
           btn.classList.remove('held');
-          this._press(kind, false);
+          if (kind === 'tilt' && e.type === 'pointerup') this.toggleTilt();
+          else this._press(kind, false);
         }
       };
       btn.addEventListener('pointerdown', down);
+      if (steering) btn.addEventListener('pointermove', slide);
       btn.addEventListener('pointerup', up);
       btn.addEventListener('pointercancel', up);
       btn.addEventListener('lostpointercapture', up);
       btn.addEventListener('contextmenu', (ev) => ev.preventDefault());
-      this._btnHandlers.push({ btn, down, up });
+      this._btnHandlers.push({ btn, down, up, slide });
     }
 
     this._onTilt = (e) => this._handleTilt(e);
@@ -223,14 +264,24 @@ export class TouchControls {
   _press(kind, isDown) {
     if (isDown && kind !== 'tilt') haptic('tap');
     switch (kind) {
+      case 'left': case 'right':
+        if (kind === 'left') this._left = isDown;
+        else this._right = isDown;
+        this._setSteer(this._left || this._right ? Number(this._left)-Number(this._right) : this._tiltSteer);
+        break;
+      case 'handbrake': this._handbrake = isDown; break;
       case 'throttle': this._throttle = isDown ? 1 : 0; break;
       case 'brake': this._brake = isDown ? 1 : 0; break;
       case 'nos': this._nos = isDown; if (isDown) haptic('nos'); break;
       case 'reset': if (isDown) this._resetEdge = true; break;
       case 'shiftUp': if (isDown) this._shiftUpEdge = true; break;
       case 'shiftDown': if (isDown) this._shiftDownEdge = true; break;
-      case 'gearToggle': if (isDown) this.setAutoShift(!this.autoShift); break;
-      case 'tilt': if (isDown) this.toggleTilt(); break;
+      case 'gearToggle':
+        if (isDown) {
+          this.setAutoShift(!this.autoShift);
+          this._onGear?.(this.autoShift);
+        }
+        break;
       case 'tiltInvert':
         if (isDown) this.invertTilt();
         break;
@@ -245,6 +296,13 @@ export class TouchControls {
 
     // Refuse up front for reasons we can know without waiting, and say which one.
     const blocked = tiltBlockedReason();
+    // Local dev server only: port 8200 is plain http, where Chrome hides the motion
+    // sensor. The same game is served over https on 8443, so go there instead.
+    const here = window.location;
+    if (blocked && !window.isSecureContext && here?.protocol === 'http:' && here.port === '8200') {
+      here.href = `https://${here.hostname}:8443${here.pathname}`;
+      return;
+    }
     if (blocked) { this._tiltUnavailable(blocked); return; }
 
     // iOS 13+ gates motion data behind a permission prompt that must be triggered by a
@@ -268,12 +326,15 @@ export class TouchControls {
   }
 
   setTilt(on) {
-    this.release();
+    this.calibrateTilt();
     this.tiltEnabled = on;
     this._tiltBtn.classList.toggle('on', on);
+    this._tiltBtn.classList.remove('unavailable');
+    this._tiltBtn.title = on ? 'Turn off tilt steering' : 'Turn on tilt steering';
     this._tiltBtn.textContent = on ? 'TILT ON' : 'TILT';
     this._wheel.classList.toggle('tilt-mode', on);
-    this._tiltZero = null;             // recalibrate on the next reading
+    this._tiltZero = null;             // recalibrate on the next readings
+    this._tiltCentre = null;
     this._invertBtn.hidden = !on;
     this._calibrateBtn.hidden = !on;
     clearTimeout(this._tiltTimer);
@@ -288,7 +349,7 @@ export class TouchControls {
     } else {
       window.removeEventListener('deviceorientation', this._onTilt);
       this._tiltSteer = 0;
-      this._setSteer(this._dragSteer);
+      if (!this._manualSteering()) this._setSteer(0);
     }
   }
 
@@ -310,7 +371,9 @@ export class TouchControls {
     if (orientation !== this._orientation) { this._orientation = orientation; this.calibrateTilt(); }
     const raw = lateralTilt(e.beta, e.gamma, orientation);
     if (raw === null) return;
-    this._lastTiltTime = performance.now();
+    const now = performance.now();
+    const elapsed = now - this._lastTiltTime;
+    this._lastTiltTime = now;
 
     if (!this._tiltSeen) {
       this._tiltSeen = true;
@@ -318,9 +381,71 @@ export class TouchControls {
       this._tiltBtn.classList.remove('unavailable');
     }
 
-    if (this._tiltZero === null) this._tiltZero = raw;   // however they were holding it
-    this._tiltSteer = tiltSteering(raw, this._tiltZero, this._tiltInvert);
-    this._setSteer(this._tiltSteer);
+    if (this._tiltZero === null) {     // however they were holding it
+      this._tiltZero = raw;
+      this._tiltCentre = { first: raw, sum: 0, n: 0, at: now };
+    }
+    // Steer from the first reading, but settle the centre on the average of the still ones.
+    const c = this._tiltCentre;
+    if (c) {
+      const off = normalizeAngle(raw - c.first);
+      if (now - c.at > TILT_CENTRE_MS || Math.abs(off) > TILT_DEADZONE) this._tiltCentre = null;
+      else {
+        c.sum += off;
+        c.n++;
+        this._tiltZero = normalizeAngle(c.first + c.sum / c.n);
+      }
+    }
+    const target = tiltSteering(raw, this._tiltZero, this._tiltInvert, this._range);
+    // Small changes are mostly hand shake: smooth them. A real tilt goes straight through.
+    const change = Math.min(1, Math.abs(target - this._tiltSteer) / .25);
+    const gain = 1 - Math.exp(-Math.max(4,elapsed) / (55 - 40 * change));
+    this._tiltSteer += (target - this._tiltSteer) * gain;
+    if (!target && Math.abs(this._tiltSteer)<.008) this._tiltSteer=0;
+    if (!this._manualSteering()) this._setSteer(this._tiltSteer);
+  }
+
+  _manualSteering() { return this._steerPointer !== null || this._left || this._right; }
+
+  /** Slide a held thumb between ◀ and ▶ without lifting it. */
+  _slideSteer(e) {
+    const from = this._buttons.get(e.pointerId);
+    if (!from) return;
+    const box = this._root.querySelector('.t-arrows').getBoundingClientRect();
+    const side = e.clientX < box.left + box.width / 2 ? 'left' : 'right';
+    if (from.dataset.btn === side) return;
+    const to = this._root.querySelector(`[data-btn="${side}"]`);
+    this._releaseSteer(e.pointerId, from);
+    this._buttons.set(e.pointerId, to);
+    to.classList.add('held');
+    this._press(side, true);
+  }
+
+  _releaseSteer(pointerId, btn) {
+    this._buttons.delete(pointerId);
+    if ([...this._buttons.values()].includes(btn)) return;
+    btn.classList.remove('held');
+    this._press(btn.dataset.btn, false);
+  }
+
+  setArrows(on) {
+    this._root.classList.toggle('arrow-mode', on);
+    for (const b of document.querySelectorAll?.('[data-steering]') || []) {
+      const selected = (b.dataset.steering === 'arrows') === on;
+      b.classList.toggle('active', selected);
+      b.setAttribute('aria-pressed', String(selected));
+    }
+    try { localStorage.setItem('nsr.touchLayout', on ? 'arrows' : 'wheel'); } catch {}
+  }
+
+  setRange(range) {
+    this._range = [18,26,36].includes(range) ? range : TILT_RANGE;
+    for (const b of document.querySelectorAll?.('[data-range]') || []) {
+      const selected = Number(b.dataset.range) === this._range;
+      b.classList.toggle('active', selected);
+      b.setAttribute('aria-pressed', String(selected));
+    }
+    try { localStorage.setItem('nsr.tiltRange', String(this._range)); } catch {}
   }
 
   setAutoShift(on) {
@@ -330,7 +455,7 @@ export class TouchControls {
     this._shiftUpBtn.hidden = on;
   }
 
-  calibrateTilt() { this._tiltZero = null; this._tiltSteer = 0; this._setSteer(0); }
+  calibrateTilt() { this._tiltZero = null; this._tiltCentre = null; this._tiltSteer = 0; if (!this._manualSteering()) this._setSteer(0); }
   _waitForTilt() {
     clearTimeout(this._tiltTimer);
     this._tiltTimer = setTimeout(() => {
@@ -357,7 +482,7 @@ export class TouchControls {
     }
     this._wheel.classList.remove('active');
     this._throttle = this._brake = this._dragSteer = this._tiltSteer = 0;
-    this._handbrake = this._nos = false;
+    this._left = this._right = this._handbrake = this._nos = false;
     this._resetEdge = this._shiftUpEdge = this._shiftDownEdge = false;
     this._setSteer(0);
   }
@@ -374,7 +499,15 @@ export class TouchControls {
   // --- controller interface (identical to HumanController) ---
   get throttle() { return this._throttle; }
   get brake() { return this._brake; }
-  get steer() { return !this._active || (this.tiltEnabled && performance.now() - this._lastTiltTime > TILT_TIMEOUT) ? 0 : this._steer; }
+  get steer() { return !this._active || (this.tiltEnabled && !this._manualSteering() && performance.now() - this._lastTiltTime > 300) ? 0 : this._steer * this._steerBoost(); }
+
+  // Dragging the wheel and handbrake drifts keep the normal lock.
+  // Phones need a turn you can see from a tap; handbrake drifts keep stock grip.
+  get gripAssist() { return this._handbrake ? 1 : 1.3; }
+  _steerBoost() {
+    if (this._steerPointer !== null || this._handbrake) return 1;
+    return this.tiltEnabled && !this._manualSteering() ? TILT_BOOST : STEER_BOOST;
+  }
   get handbrake() { return this._handbrake; }
   get nos() { return this._nos; }
   get slowmo() { return false; }
@@ -392,11 +525,12 @@ export class TouchControls {
     this._wheel.removeEventListener('pointerup', h.onUp);
     this._wheel.removeEventListener('pointercancel', h.onUp);
     this._wheel.removeEventListener('lostpointercapture', h.onUp);
-    for (const { btn, down, up } of this._btnHandlers) {
+    for (const { btn, down, up, slide } of this._btnHandlers) {
       btn.removeEventListener('pointerdown', down);
       btn.removeEventListener('pointerup', up);
       btn.removeEventListener('pointercancel', up);
       btn.removeEventListener('lostpointercapture', up);
+      btn.removeEventListener('pointermove', slide);
     }
     window.removeEventListener('deviceorientation', this._onTilt);
     window.removeEventListener('blur', this._onBlur);

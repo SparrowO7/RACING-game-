@@ -208,7 +208,8 @@ function integrateVehicle(car, input, dt) {
   const slipRear  = Math.atan2(vSide - yaw * CAR.rearDist, vRef);
 
   // Surface grip affects both axles. Drift tuning only loosens the rear.
-  const gripScale = (spec.gripScale ?? 1) * (car.surfaceGrip ?? 1);
+  const gripScale = (spec.gripScale ?? 1) * (car.surfaceGrip ?? 1) *
+    (car.driftState ? 1 : input.gripAssist ?? 1);
   let gripR = CAR.gripRear * loadRear * gripScale * rearGripFactor(spec);
   // Handbrake ramps in fast and lets go gently, so a flick rotates and the exit is clean.
   car.hbAmt = damp(car.hbAmt ?? 0, handbrake ? 1 : 0, handbrake ? 14 : 4.5, dt);

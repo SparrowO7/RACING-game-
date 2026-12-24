@@ -46,6 +46,8 @@ const CINEMATIC = {
       #ifdef ULTRA_GRADE
       float r = length(vUv - 0.5);
       vec3 col = gl_FragColor.rgb;
+  // true blacks at night, so the lights have something to stand against
+  col = max(col - 0.02 * uNight, 0.0) / (1.0 - 0.02 * uNight);
       // split-tone grade: cool shadows, warm highlights, then a soft S-curve
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col *= mix(vec3(0.9, 1.0, 1.1), vec3(1.07, 1.0, 0.9), smoothstep(0.12, 0.8, l));
@@ -208,6 +210,12 @@ export async function createBloom(renderer, scene, opts = {}) {
   const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: mixed ? 0 : 4 });
   const renderPass = new RenderPass(scene, null);
   const bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.6, 0.5, 0.85);
+  // Soft threshold on the brightest channel, so coloured neon glows as evenly
+  // as white signs do and nothing pops in and out of the glow.
+  bloom.highPassUniforms.smoothWidth.value = 0.3;
+  const highPass = bloom.materialHighPassFilter;
+  highPass.fragmentShader = highPass.fragmentShader.replace(
+    'dot( texel.xyz, luma )', 'max( texel.r, max( texel.g, texel.b ) )');
 
   const grade = sharp ? new ShaderPass(CINEMATIC) : null;
   if (cinematic) {
@@ -242,12 +250,13 @@ export async function createBloom(renderer, scene, opts = {}) {
         u.uBay.value=bay?n:0;
         u.uLines.value=u.uHit.value=u.uBoost.value=0;
       }
-      bloom.strength = 0.2 + 0.4 * n + (cinematic ? 0.12 * n : 0);
-      bloom.radius = 0.35 + 0.15 * n;
-      bloom.threshold = 1.0 - 0.12 * n;
+      // The glow added to the frame is (3 * strength) squared: 0.26 gives 0.6x.
+      bloom.strength = 0.26;
+      bloom.radius = 0.35;
+      bloom.threshold = 1.0;
       // Keep daylight and sunset reflections local. Preserve the neon night mix.
       if (n < 1) {
-        bloom.strength *= .55;
+        bloom.strength = .55 * (0.2 + 0.4 * n);
         bloom.radius = .24;
         bloom.threshold = 1.18;
       }

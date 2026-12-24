@@ -25,6 +25,10 @@ export const SCHEMES = {
   },
 };
 
+// A lone driver can mix both sets of direction keys. In split screen
+// each player gets only their own scheme.
+SCHEMES.solo = { ...SCHEMES.wasd, alternate: SCHEMES.arrows };
+
 export class Input {
   constructor() {
     this.keys = new Set();
@@ -66,12 +70,17 @@ export class HumanController {
 
   get autoShift() { return this.gear ? this.gear.autoShift !== false : true; }
 
-  get throttle() { return this.input.down(this.scheme.up) ? 1 : 0; }
-  get brake() { return this.input.down(this.scheme.down) ? 1 : 0; }
+  _held(axis) {
+    const { alternate } = this.scheme;
+    return this.input.down(this.scheme[axis]) || !!(alternate && this.input.down(alternate[axis]));
+  }
+
+  get throttle() { return this._held('up') ? 1 : 0; }
+  get brake() { return this._held('down') ? 1 : 0; }
   get steer() {
     let s = 0;
-    if (this.input.down(this.scheme.left)) s += 1;   // left = +1
-    if (this.input.down(this.scheme.right)) s -= 1;  // right = -1
+    if (this._held('left')) s += 1;   // left = +1
+    if (this._held('right')) s -= 1;  // right = -1
     return s;
   }
   get handbrake() { return this.input.down(this.scheme.handbrake); }

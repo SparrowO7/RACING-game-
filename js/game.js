@@ -28,6 +28,7 @@ import { UI } from './ui.js';
 import { TIMES, timeById, detectSystemTime, watchSystemTime } from './timeofday.js';
 import { haptic, setHaptics, hapticsSupported } from './haptics.js';
 import { qualityById, detectQuality, QUALITY_LIST, RENDER_MODES, RESOLUTION_STEPS, renderSize } from './quality.js';
+import { AutoResolution } from './autores.js';
 import { createBloom } from './post.js';
 import { TouchControls, isTouchDevice } from './touch.js';
 import { GameAudio } from './audio.js';
@@ -61,14 +62,20 @@ export class Game {
       catch (e) { lastErr = e; console.warn('WebGL context failed with', opts, e); }
     }
     if (!this.renderer) throw lastErr;
+    // Phones can take the GPU away (memory, app switching). Pause instead of racing on blind.
+    this.renderer.domElement.addEventListener('webglcontextlost', () => this.ui?.open());
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => this._resize());
     // Full uses 4x MSAA in its scene target. Fast and Mixed skip multisampling.
     this.renderMode = 'fast';
     this.showFps = true;
     this.resolution = 100;
+    // Follows the frame rate until the player picks a resolution themselves.
+    this.autoRes = new AutoResolution(RESOLUTION_STEPS);
+    this.resolutionChosen = false;
     try {
       let saved = Number(localStorage.getItem('nsr-resolution'));
       if (saved === 50) saved = 60;
-      if (RESOLUTION_STEPS.includes(saved)) this.resolution = saved;
+      if (RESOLUTION_STEPS.includes(saved)) { this.resolution = saved; this.resolutionChosen = true; }
       const mode = localStorage.getItem('nsr-render-mode');
       if (RENDER_MODES.includes(mode)) this.renderMode = mode;
       this.showFps = localStorage.getItem('nsr-fps') !== 'off';
@@ -87,6 +94,7 @@ export class Game {
     this.input = new Input();
     this.race = new Race();
     this.race.onLap = (e) => this._onLap(e);
+    this.race.onKnockout = (e, left) => this._onKnockout(e, left);
 
     this.audio = new GameAudio();
     this.soundscape = new Soundscape(this.audio);
@@ -169,9 +177,13 @@ export class Game {
     // the same controller interface, so nothing downstream changes.
     this.hapticsOn = true;
     this.hapticsAvailable = hapticsSupported();
-    this.touch = isTouchDevice() ? new TouchControls() : null;
+    this.touch = isTouchDevice() ? new TouchControls({
+      onGear: auto => this.setGearbox(auto ? 'auto' : 'manual'),
+    }) : null;
     if (this.touch) {
       document.body.classList.add('touch-device');
+      try { this.touch.setAutoShift(localStorage.getItem('nsr.gearbox') !== 'manual'); } catch {}
+      this.gearSettings.autoShift = this.touch.autoShift;
       this._watchOrientation();
     }
 
@@ -199,7 +211,7 @@ export class Game {
     const previewTime = params.get('time');
     if (TIMES.some(t => t.id === previewTime)) { this.timeAuto = false; this.timeId = previewTime; }
     const startMap = MAPS.findIndex(m => m.name.toLowerCase().replaceAll(' ', '-') === circuit);
-    if (circuit === 'prism-bay') this.mode = 'free';
+    if (circuit === 'prism-bay' && !this.touch) this.mode = 'free';
     if (this.mode === 'free' && params.get('bay') === 'max') this._bayProfile(true);
     this.loadMap(Math.max(0, startMap));
     this._syncBloom();
@@ -262,7 +274,8 @@ export class Game {
     this._removeCars();
     const n = this.track.waypoints.length;
 
-    const p1Control = this.touch || new HumanController(this.input, SCHEMES.wasd, this.gearSettings);
+    const keys = this.mode === 'coop' ? SCHEMES.wasd : SCHEMES.solo;
+    const p1Control = this.touch || new HumanController(this.input, keys, this.gearSettings);
 
     if (this.mode === 'online') {
       // Use the same grid order on every device, including after a seat was vacated.
@@ -325,7 +338,7 @@ export class Game {
   _allCars() {
     return [
       ...this.players.map((p) => ({ car: p.car, color: '#ffffff', isPlayer: true })),
-      ...this.ais.map((a, i) => ({ car: a.car, color: '#' + AI_COLORS[i].toString(16).padStart(6, '0'), isPlayer: false })),
+      ...this.ais.map((a, i) => ({ car: a.car, color: '#' + AI_COLORS[a.slot ?? i].toString(16).padStart(6, '0'), isPlayer: false })),
       ...(this.remotes || []).map((r,i)=>({car:r.car,color:['#ff3df0','#ffb532','#55ff95'][i],isPlayer:false})),
     ];
   }
@@ -333,7 +346,8 @@ export class Game {
   _setupRace() {
     const cars = [...this.players.map((p) => p.car), ...this.ais.map((a) => a.car)];
     for (const r of this.remotes || []) cars.push(r.car);
-    this.race.setup(this.track, this.totalLaps, cars);
+    this.ais.forEach((a, i) => { a.slot ??= i; }); // map colour stays with its car after a knockout
+    this.race.setup(this.track, this.totalLaps, cars, { knockout: this.mode === 'knockout' });
     for (const p of this.players) p.chain = this.track.drift ? new DriftChain() : null;
     this.recordKey = MAPS[this.mapIndex].recordKey ?? this.track.name;
     this.bestLap = this.track.free ? 0 : loadBest(this.recordKey);
@@ -364,11 +378,13 @@ export class Game {
     if (rebuild) this._configureQuality(profile.qualityId);
     this.renderer.shadowMap.enabled = qualityById(this.qualityId).shadows && this.renderMode === 'full';
     this._syncBloom();
+    this.autoRes.reset();
     this._resetSample();
     return rebuild;
   }
 
   driveBay(max) {
+    if (this.touch) return;
     if (this.net?.active || this.mode==='online') return;
     const rebuild = this._bayProfile(max);
     if (this.mode !== 'free') this.setGameMode('free');
@@ -408,7 +424,9 @@ export class Game {
     const preset = timeById(this.timeId);
     const ultra = !!qualityById(this.qualityId).ultra;
     this.world.applyTime(preset, MAPS[this.track?.free ? 0 : this.mapIndex], this.renderer, ultra);
-    const wet = ultra && preset.nightLevel > 0.3;
+    // The canyon is a dry desert: no rain and no puddles.
+    const canyon = !this.track?.free && MAPS[this.mapIndex].district === 'canyon';
+    const wet = ultra && preset.nightLevel > 0.3 && !canyon;
     this.wetStrength = preset.id === 'night' ? .86 : preset.id === 'dusk' ? .36 : 0;
     this.track?.setNightLevel(preset.nightLevel, wet || (!!this.mirror && this.wetStrength > 0));
     this.rain?.setIntensity(wet ? 1 : 0);
@@ -455,6 +473,7 @@ export class Game {
 
   _configureQuality(id) {
     this.qualityId = id;
+    this.autoRes.reset();
     this._resetSample();
     const q = qualityById(id);
 
@@ -485,6 +504,7 @@ export class Game {
   setHapticsEnabled(on) { this.hapticsOn = !!on; setHaptics(this.hapticsOn); this.ui?.refresh(); }
 
   setGameMode(mode) {
+    if (this.touch && (mode === 'coop' || mode === 'free')) return; // phones: no split screen or Prism Bay
     if (mode === this.mode) return;
     if (this.mode === 'online' && mode !== 'online' && this.net.active) { this._leaving = true; this.net.close(); this._leaving = false; this.netStatus = ''; }
     const changeCity = this.mode === 'free' || mode === 'free';
@@ -510,6 +530,7 @@ export class Game {
   setGearbox(mode) {
     const auto = mode === 'auto';
     this.gearSettings.autoShift = auto;
+    this.touch?.setAutoShift(auto);
     try { localStorage.setItem('nsr.gearbox', auto ? 'auto' : 'manual'); } catch { /* private mode */ }
     this.ui?.refresh();
   }
@@ -520,7 +541,7 @@ export class Game {
     if (!Object.hasOwn(AI_DIFFICULTY, id) || id === this.aiDifficulty) return;
     this.aiDifficulty = id;
     try { localStorage.setItem('nsr.difficulty', id); } catch { /* private mode */ }
-    if (this.mode === 'single') { this._spawnCars(); this._setupRace(); this._resize(); }
+    if (this.mode === 'single' || this.mode === 'knockout') { this._spawnCars(); this._setupRace(); this._resize(); }
     this.ui?.refresh();
   }
 
@@ -550,10 +571,13 @@ export class Game {
 
   restart() {
     this.input.clear(); this.touch?.release();
+    const knockout = this.mode === 'knockout';
+    if (knockout) this._spawnCars(); // cars that were knocked out come back
     for (const p of this.players) p.car.reset();
     for (const a of this.ais) { a.car.reset(); a.control.reset?.(); }
     for (const r of this.remotes || []) { r.car.reset(); r.buf.length=0; }
     this._setupRace();
+    if (knockout) this._resize();
     this.ui.hideFinish();
     // Preserve pause: changing lap count from settings must not start a hidden race.
     this.inMainMenu = false;
@@ -596,13 +620,16 @@ export class Game {
   }
 
   // ---------- loop ----------
+  // Automatic only while the player has not chosen; the Prism Bay MAX profile keeps full size.
+  get _autoResolution() { return !this.resolutionChosen && !this.bayOriginal; }
+
   _resize() {
     const w = Math.max(1, Math.round(window.visualViewport?.width ?? innerWidth));
     const h = Math.max(1, Math.round(window.visualViewport?.height ?? innerHeight));
     // Use physical pixels for renderer, split viewports and post targets.
     // CSS keeps the canvas and HUD at the full viewport size.
     const ratio = Math.min(window.devicePixelRatio || 1, qualityById(this.qualityId).pixelRatio);
-    const [rw, rh] = renderSize(w, h, ratio, this.resolution ?? 100);
+    const [rw, rh] = renderSize(w, h, ratio, this._autoResolution ? this.autoRes.percent : this.resolution ?? 100);
     this._viewWidth = rw; this._viewHeight = rh;
     document.documentElement.style.setProperty('--game-width', `${w}px`);
     document.documentElement.style.setProperty('--game-height', `${h}px`);
@@ -617,7 +644,10 @@ export class Game {
   stop() { this.renderer.setAnimationLoop(null); this.gpuMeter?.reset(); }
 
   setResolution(percent) {
-    if (!RESOLUTION_STEPS.includes(percent) || this.resolution === percent) return;
+    if (!RESOLUTION_STEPS.includes(percent)) return;
+    // Picking the step already shown still counts: it switches the automatic one off.
+    if (this.resolution === percent && this.resolutionChosen) return;
+    this.resolutionChosen = true;
     this.resolution = percent;
     try { localStorage.setItem('nsr-resolution', String(percent)); } catch {}
     this._resetSample();
@@ -636,8 +666,9 @@ export class Game {
     try { localStorage.setItem('nsr-render-mode', mode); } catch {}
     this.renderer.shadowMap.enabled = mode === 'full' && qualityById(this.qualityId).shadows;
     this._syncBloom();
+    this.autoRes.reset();
     this._resetSample();
-    this.ui?.showResolution(this._viewWidth, this._viewHeight);
+    this._resize();
     this.ui?.refresh();
   }
 
@@ -657,9 +688,22 @@ export class Game {
     const glow = this.bloom?.compact && !this.bloom.mixed ? ' · COMPACT GLOW' : '';
     this.ui.meter.textContent=label + glow + (this.mode !== 'coop' && this.gpuMeter ? this.gpuMeter.label() : '');
     this.ui.lastRate.textContent=label;
+    if (this._autoResolution && this.autoRes.sample(fps)) { this._resetSample(); this._resize(); }
+  }
+
+  // Tilt steering never touches the screen, so without this a phone dims mid-race.
+  _keepAwake(on) {
+    if (on === this._awake) return;
+    this._awake = on;
+    if (!on) { this._wakeLock?.release().catch(() => {}); this._wakeLock = null; return; }
+    navigator.wakeLock?.request('screen').then((lock) => {
+      if (!this._awake) { lock.release().catch(() => {}); return; }
+      this._wakeLock = lock;
+    }).catch(() => {});
   }
 
   _loop() {
+    this._keepAwake(!this.isSuspended());
     const frameDt = this.clock.getDelta();
     this._sampleFrames(frameDt);
     let raw = Math.min(frameDt, 1 / 20);
@@ -702,7 +746,7 @@ export class Game {
     // --- speedbreaker: hold to slow the whole simulation, drains its own meter ---
     const p0 = this.players[0];
     let wantSlow = false;
-    if (p0 && (this.mode === 'single' || this.mode === 'free') && this.race.phase === 'racing') {
+    if (p0 && ['single', 'knockout', 'free'].includes(this.mode) && this.race.phase === 'racing') {
       wantSlow = p0.control.slowmo && p0.car.sb > 1;
     }
     if (p0) {
@@ -979,8 +1023,8 @@ export class Game {
     if (p1) {
       const e = this.race.entryOf(p1.car);
       if (e) {
-        setReadout(this.dom.lap, Math.min(e.lap + 1, this.totalLaps));
-        setReadout(this.dom.laps, this.totalLaps);
+        setReadout(this.dom.lap, Math.min(e.lap + 1, this.race.knockout ? this.race.totalLaps : this.totalLaps));
+        setReadout(this.dom.laps, this.race.knockout ? this.race.totalLaps : this.totalLaps);
         setReadout(this.dom.pos, this.race.positionOf(p1.car));
         setReadout(this.dom.cars, this.race.entries.length);
       }
@@ -1040,6 +1084,15 @@ export class Game {
     this._flashLap(who + (record ? 'NEW BEST ' : 'LAP ') + formatTime(e.lastLap), record);
   }
 
+  /** Knockout: the last car of each lap leaves the race. */
+  _onKnockout(e, left) {
+    if (e.car.isPlayer) return; // _showFinish() tells the player
+    const i = this.ais.findIndex((a) => a.car === e.car);
+    if (i >= 0) this.ais.splice(i, 1);
+    this.scene.remove(e.car.group); e.car.dispose();
+    this._flashLap(left > 1 ? `RIVAL KNOCKED OUT · ${left} LEFT` : 'RIVAL KNOCKED OUT');
+  }
+
   _flashLap(text, record = false) {
     const el = document.getElementById('lap-flash');
     if (!el) return;
@@ -1073,7 +1126,8 @@ export class Game {
     } else {
       const pos = this.race.positionOf(this.players[0].car);
       const place = ['1st', '2nd', '3rd', '4th'][pos - 1] || pos + 'th';
-      html = `<div class="kicker">FINISHED</div><h2 class="place p${pos}">${place}</h2>`;
+      const title = this.mode !== 'knockout' ? 'FINISHED' : pos === 1 ? 'LAST ONE STANDING' : 'KNOCKED OUT';
+      html = `<div class="kicker">${title}</div><h2 class="place p${pos}">${place}</h2>`;
       html += `<p>Time <b>${formatTime(w.time)}</b>`;
     }
     html += ` · Best lap <b>${formatTime(w?.bestLap)}</b>${this._newRecord ? ' · <span class="rec">NEW RECORD</span>' : ''}`

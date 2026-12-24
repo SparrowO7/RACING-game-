@@ -65,13 +65,15 @@ export class Race {
     this.finishedCount = 0;
   }
 
-  setup(track, totalLaps, cars) {
+  setup(track, totalLaps, cars, { knockout = false } = {}) {
     this.track = track;
-    this.totalLaps = totalLaps;
+    this.knockout = knockout; // last car of every lap is out, last car left wins
+    this.round = 1;
+    this.totalLaps = knockout ? cars.length - 1 : totalLaps;
     this.n = track.waypoints.length;
     const n = this.n;
     this.gates = [Math.floor(n * 0.25), Math.floor(n * 0.5), Math.floor(n * 0.75)];
-    this.entries = cars.map((car) => ({ car, lap: 0, stage: 0, wpIndex: 0, finished: false, time: 0, finishOrder: 0, lapStart: 0, lastLap: 0, bestLap: 0 }));
+    this.entries = cars.map((car) => ({ car, lap: 0, stage: 0, wpIndex: 0, finished: false, time: 0, finishOrder: 0, out: false, place: 0, lapStart: 0, lastLap: 0, bestLap: 0 }));
     this.phase = 'countdown';
     this.countdown = 3.0;
     this.time = 0;
@@ -91,6 +93,7 @@ export class Race {
     const wp = this.track.waypoints, n = this.n;
 
     for (const e of this.entries) {
+      if (e.out) continue;
       e.wpIndex = this.track.progressIndex ? this.track.progressIndex(e.car) : this._nearest(e.car, wp, n);
       if (e.finished) continue;
 
@@ -109,7 +112,7 @@ export class Race {
           e.lapStart = this.time;
           if (!e.bestLap || e.lastLap < e.bestLap) e.bestLap = e.lastLap;
           if (e.car.isPlayer) this.onLap?.(e);
-          if (e.lap >= this.totalLaps) {
+          if (!this.knockout && e.lap >= this.totalLaps) {
             e.finished = true;
             e.time = this.time;
             e.finishOrder = ++this.finishedCount; // 1 = first to finish
@@ -118,6 +121,25 @@ export class Race {
         }
       }
     }
+    if (this.knockout) this._knockoutCheck();
+  }
+
+  /** Knockout: once only one car has still to finish this round's lap, it is out. */
+  _knockoutCheck() {
+    const alive = this.entries.filter((e) => !e.out);
+    if (alive.length < 2) return;
+    const behind = alive.filter((e) => e.lap < this.round);
+    if (behind.length > 1) return;
+    const loser = behind[0] ?? alive.reduce((a, b) => (this._progress(b) < this._progress(a) ? b : a));
+    loser.out = true; loser.place = alive.length; loser.time = this.time;
+    this.round++;
+    this.onKnockout?.(loser, alive.length - 1);
+    if (loser.car.isPlayer) { this.winner = loser; this.phase = 'finished'; return; }
+    if (alive.length > 2) return;
+    const last = alive.find((e) => e !== loser);
+    last.finished = true; last.place = 1; last.finishOrder = ++this.finishedCount; last.time = this.time;
+    if (last.car.isPlayer) this.winner = last;
+    this.phase = 'finished';
   }
 
   _nearest(car, wp, n) {
@@ -133,6 +155,7 @@ export class Race {
   // Ranking score. Any finished car scores far above every unfinished car, and among
   // finished cars an earlier finish (smaller finishOrder) scores higher.
   _progress(e) {
+    if (e.out) return -1e6 * e.place;
     if (e.finished) return 1e9 - e.finishOrder;
     return e.lap * this.n + e.wpIndex;
   }

@@ -246,7 +246,7 @@ export class World {
     this.scene.fog.near = preset.fog.near * .48;
     this.scene.fog.far = preset.fog.far * this.q.fogScale;
     if (theme.district === 'downtown' && preset.id === 'night') {
-      this.scene.fog.color.setHex(0x273354);
+      this.scene.fog.color.setHex(0x342c66);
       this.scene.fog.near = 32;
       this.scene.fog.far = 310*this.q.fogScale;
     }
@@ -267,7 +267,9 @@ export class World {
     if (renderer) renderer.toneMappingExposure = preset.exposure;
     // A small, filtered environment gives paint and glazing broad sky reflections.
     // Rebuild only on a time change, not every map or quality change.
-    const envKey = preset.id + (ultra ? ':ultra' : '');
+    // No neon signs in the canyon, so its road must not reflect any.
+    const canyon = theme.district === 'canyon';
+    const envKey = preset.id + (ultra ? ':ultra' : '') + (canyon ? ':canyon' : '');
     if (renderer && this._environmentTime !== envKey) {
       const c = document.createElement('canvas'); c.width = 512; c.height = 256;
       const g = c.getContext('2d'); g.drawImage(this._skyCanvas, 0, 0, 512, 256);
@@ -276,7 +278,7 @@ export class World {
       g.fillStyle = band; g.fillRect(0, 75, 512, 90);
       // Ultra after dark: a ring of city neon around the horizon, so the wet road,
       // paint and glass pick up coloured streaks instead of a flat grey band.
-      if (preset.nightLevel > 0.3) {
+      if (preset.nightLevel > 0.3 && !canyon) {
         // Bake strip lights into the existing reflection probe once per time change.
         for (let i=0; i<12; i++) {
           const x=i*43, y=82+(i%3)*9;

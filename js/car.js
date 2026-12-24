@@ -176,7 +176,7 @@ export class Car {
     this.headMat.emissiveIntensity = 1.1 + 0.9 * n;
     if (this.headHaloMat) this.headHaloMat.opacity = 0.25 + 0.5 * n;
     if (this.beamMat) this.beamMat.opacity = 0.32 * n * n;
-    if (this.rearSpill) this.rearSpill.material.opacity = (braking ? .77 : this.spec.id==='vector' ? .46 : .26) * n * n;
+    if (this.rearSpill) this.rearSpill.material.opacity = (braking ? .42 : this.spec.id==='vector' ? .24 : .15) * n * n;
     if (this.tailHaloMat) {
       const bridge = this.spec.id==='vector' && this._hero?.visible;
       this.tailHaloMat.opacity = bridge ? (braking ? .42 : .07+.16*n) : (braking ? 1.0 : 0.3 + 0.4 * n);

@@ -255,6 +255,8 @@ export class UI {
       }
       else if (d.quality) g.setQuality(d.quality);
       else if (d.camera) g.setCameraMode(d.camera);
+      else if (d.steering) g.touch?.setArrows(d.steering === 'arrows');
+      else if (d.range) g.touch?.setRange(Number(d.range));
       else if (d.touch === 'invert') g.touch?.invertTilt();
       else if (d.touch === 'center') g.touch?.calibrateTilt();
       else if (d.haptics) g.setHapticsEnabled(d.haptics === 'on');
@@ -360,7 +362,7 @@ export class UI {
     action('exit').disabled=active;
     this.menu.querySelectorAll('[data-mode]').forEach(b=>b.disabled=active);
     this.menu.querySelectorAll('[data-car],[data-glow],[data-wheels],[data-paint],[data-quality]').forEach(b=>b.disabled=racing);
-    this.menu.querySelectorAll('[data-time],[data-laps]').forEach(b=>b.disabled=(g.mode==='free' && b.hasAttribute('data-laps')) || racing || (active && !host));
+    this.menu.querySelectorAll('[data-time],[data-laps]').forEach(b=>b.disabled=((g.mode==='free' || g.mode==='knockout') && b.hasAttribute('data-laps')) || racing || (active && !host));
     this.menu.querySelector('[data-use-track]').disabled=racing || (active && !host) || (g.mode!=='free' && this.viewedMap===g.mapIndex);
   }
 
@@ -396,7 +398,7 @@ export class UI {
     this.menu.querySelector('[data-act=restart]').hidden = g.inMainMenu || lobby || online;
     this.menu.querySelector('[data-act=exit]').hidden = g.inMainMenu || lobby || online;
     this.menu.querySelector('.pit-track strong').textContent = g.mode==='free' ? 'Prism Bay' : MAPS[g.mapIndex]?.name || '';
-    const mode = free ? 'Free drive' : lobby || online ? 'Online' : g.mode === 'coop' ? 'Split screen' : 'Single player';
+    const mode = free ? 'Free drive' : lobby || online ? 'Online' : g.mode === 'coop' ? 'Split screen' : g.mode === 'knockout' ? 'Knockout' : 'Single player';
     this.menu.querySelector('.pit-track small').textContent = mode + '  /  ' + g.timeId;
     const entry = g.players?.[0] && race.entryOf(g.players[0].car);
     const lap = document.getElementById('pit-lap'), time = document.getElementById('pit-time');
@@ -439,7 +441,7 @@ export class UI {
     mark('[data-laps]', (b) => Number(b.dataset.laps) === g.totalLaps);
     // AI difficulty: only SINGLE has AI rivals (coop = two humans, online = humans), so grey it out elsewhere.
     mark('[data-difficulty]', (b) => b.dataset.difficulty === g.aiDifficulty);
-    const hasAI = g.mode === 'single';
+    const hasAI = g.mode === 'single' || g.mode === 'knockout';
     this.menu.querySelectorAll('[data-difficulty]').forEach((b) => {
       b.disabled = !hasAI;
       b.setAttribute('aria-pressed', String(b.dataset.difficulty === g.aiDifficulty));
@@ -495,7 +497,7 @@ export class UI {
 
     const spec = carById(g.p1Car);
     const current = key => this.menu.querySelector('[data-' + key + '].active')?.textContent || '';
-    const mode = g.mode==='free' ? 'Free drive' : g.mode === 'single' ? '3 AI / '+g.aiDifficulty : g.mode === 'coop' ? 'Split screen' : 'Online';
+    const mode = g.mode==='free' ? 'Free drive' : g.mode === 'single' ? '3 AI / '+g.aiDifficulty : g.mode === 'knockout' ? 'Knockout / '+g.aiDifficulty : g.mode === 'coop' ? 'Split screen' : 'Online';
     const values = [current('camera'), spec.name, mode,
       g.mode==='free' ? 'Prism Bay' : MAPS[g.mapIndex]?.name, current('quality'), g.audio?.enabled ? current('music') : 'Muted',
       current('gearbox'), 'How to play',g.room ? g.net.code+' · '+g.roster.length+'/4' : '2–4 drivers'];

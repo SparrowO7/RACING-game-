@@ -27,11 +27,18 @@ export class FullscreenControl {
     this.pending = true; this.refresh(); this.message('');
     try {
       if (this.doc.fullscreenElement) await this.doc.exitFullscreen();
-      else await this.doc.documentElement.requestFullscreen({ navigationUI: 'hide' });
+      else {
+        await this.doc.documentElement.requestFullscreen({ navigationUI: 'hide' });
+        await this._lockLandscape();
+      }
       this.message('');
     } catch {
       this.message('Fullscreen was refused. You can keep playing in this view.');
     } finally { this.pending = false; this._change(); }
+  }
+  // Phones only allow this in fullscreen; desktops and iPhones refuse, and that is fine.
+  async _lockLandscape() {
+    try { await globalThis.screen?.orientation?.lock?.('landscape'); } catch { /* not available here */ }
   }
   dispose() {
     this.button.removeEventListener('click', this._click);

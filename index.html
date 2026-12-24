@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>NEON STREET RUN</title>
-<link rel="stylesheet" href="style.css?v=prism11" />
+<link rel="stylesheet" href="style.css?v=phone6" />
 <!-- Three.js is vendored into vendor/ (r160, same build the CDN served) so the desktop
      build runs with no internet connection. node_modules is excluded from the packaged
      app, so the copy must live here rather than being resolved from there. -->
@@ -15,12 +15,14 @@
     "./js/effects.js": "./js/effects.js?v=bay18",
     "./js/road-mirror.js": "./js/road-mirror.js?v=bay18",
     "./js/weather.js": "./js/weather.js?v=bay18",
+    "./js/touch.js": "./js/touch.js?v=mobile29",
+    "./js/input.js": "./js/input.js?v=keys19",
     "./js/ai.js": "./js/ai.js?v=handling-1",
     "./js/net.js": "./js/net.js?v=handling-1",
     "./js/cars.js": "./js/cars.js?v=handling-1",
-    "./js/physics.js": "./js/physics.js?v=handling-1",
+    "./js/physics.js": "./js/physics.js?v=handling-2",
     "./js/minimap.js": "./js/minimap.js?v=drift-3",
-    "./js/game.js": "./js/game.js?v=bay18",
+    "./js/game.js": "./js/game.js?v=ko2",
     "./js/camera.js": "./js/camera.js?v=bay18",
     "./js/car.js": "./js/car.js?v=harbor6",
     "./js/vehicle-classic.js": "./js/vehicle-classic.js?v=garage9",
@@ -31,13 +33,14 @@
     "./js/free-city.js": "./js/free-city.js?v=bay14",
     "./js/car-lod.js": "./js/car-lod.js?v=traffic-4",
     "./js/post.js": "./js/post.js?v=bay18",
-    "./js/race.js": "./js/race.js?v=drift-3",
+    "./js/race.js": "./js/race.js?v=ko1",
     "./js/maps.js": "./js/maps.js?v=drift-3",
     "./js/track.js": "./js/track.js?v=drift-3",
     "./js/road-design.js": "./js/road-design.js?v=drift-3",
-    "./js/ui.js": "./js/ui.js?v=bay-5",
+    "./js/ui.js": "./js/ui.js?v=ko1",
     "./js/garage-preview.js": "./js/garage-preview.js?v=pit-1",
-    "./js/quality.js": "./js/quality.js?v=mixed-1",
+    "./js/fullscreen.js": "./js/fullscreen.js?v=phone1",
+    "./js/quality.js": "./js/quality.js?v=phone1",
     "./js/audio.js": "./js/audio.js?v=drift-2",
     "./js/ambience.js": "./js/ambience.js?v=drift-3"
   }
@@ -86,7 +89,7 @@
     <div class="nos"><div class="nos-fill" id="p2-nos"></div></div>
   </div>
 
-  <div id="hint">WASD drive · SPACE handbrake drift · L-SHIFT nitrous · C slow-mo · E/Q gears · R reset · ESC menu</div>
+  <div id="hint">WASD / Arrows drive · SPACE handbrake drift · L-SHIFT nitrous · C slow-mo · E/Q gears · R reset · ESC menu</div>
 </div>
 
 <div id="game-actions">
@@ -165,6 +168,7 @@
     <h2>MODE</h2>
     <div class="row"><button data-mode="free">FREE DRIVE · PRISM BAY</button></div>
     <div class="row"><button data-mode="single">SINGLE · vs 3 AI</button><button data-mode="coop">2-PLAYER · SPLIT</button></div>
+      <div class="row"><button data-mode="knockout">KNOCKOUT · 1 OUT EVERY LAP</button></div>
     <h2>AI DIFFICULTY</h2>
     <div class="row difficulty" role="group" aria-label="AI difficulty"></div>
     <p class="tip" id="difficulty-tip"></p><h2>LAPS</h2>
@@ -205,12 +209,22 @@
     <h2>GEARBOX</h2>
     <div class="row gearbox" role="group" aria-label="Gearbox"></div>
     <p class="tip">In manual, press E to shift up (P2 uses the period key). Downshifts are automatic. Press G during a race to switch gearbox.</p><div id="tilt-settings">
-      <h2>TILT STEERING</h2>
+      <h2>TOUCH STEERING</h2>
+      <div class="row">
+        <button data-steering="wheel">WHEEL</button>
+        <button data-steering="arrows">BUTTONS</button>
+      </div>
+      <h2>TILT SENSITIVITY</h2>
+      <div class="row">
+        <button data-range="36">GENTLE</button>
+        <button data-range="26">NORMAL</button>
+        <button data-range="18">QUICK</button>
+      </div>
       <div class="row">
         <button id="invert-tilt" data-touch="invert" aria-pressed="false" hidden>INVERT TILT</button>
         <button id="center-tilt" data-touch="center" hidden>CENTER TILT</button>
       </div>
-      <p class="tip">Enable TILT while driving. Hold the phone comfortably when resuming to center steering.</p>
+      <p class="tip">Hold your device level and tap TILT while driving. Touch steering overrides tilt until you lift your thumb.</p>
     </div><div class="row haptics-row" id="haptics-row" hidden>
       <button data-haptics="on">VIBRATION ON</button>
       <button data-haptics="off">VIBRATION OFF</button>
@@ -222,7 +236,7 @@
       <p>Finish all laps ahead of the pack. For a tighter turn, release W while steering and tap it again. To drift, tap the handbrake, then countersteer and use the throttle to hold the slide.</p>
       <table>
         <tr><th>Action</th><th>Player 1</th><th>Player 2</th></tr>
-        <tr><td>Drive / steer</td><td>W A S D</td><td>Arrow keys</td></tr>
+        <tr><td>Drive / steer</td><td>W A S D or arrows (solo)</td><td>Arrow keys</td></tr>
         <tr><td>Handbrake (drift)</td><td>Space</td><td>Right-Shift</td></tr>
         <tr><td>Nitrous</td><td>Left-Shift</td><td>Numpad 0</td></tr>
         <tr><td>Slow-mo</td><td>C</td><td>—</td></tr>
