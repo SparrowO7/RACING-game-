@@ -25,3 +25,5 @@ ASTRA_BRIEF*.md
 assets/*.blend
 assets/*.blend1
 assets/preview_*.png
+
+__pycache__/

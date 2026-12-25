@@ -83,7 +83,7 @@ body.touch-device #game-actions { right: max(calc(var(--t-inset) + var(--t-unit)
 
 /* coop: split layout */
 #hud.coop #p1-speed { left: 24px; right: auto; }
-#hud.coop #p2-speed { display: flex; right: 24px; }
+#hud.coop #p2-speed { display: grid; right: 24px; }
 #hud.coop #p2-speed .tag { color: #3fa9ff; }
 #hud.coop::after { /* split divider */
   content: ''; position: absolute; top: 0; bottom: 0; left: 50%; width: 3px; transform: translateX(-50%);
@@ -320,11 +320,11 @@ body[data-tod="dusk"] #hint {
 .t-btn.held { transform: scale(.93); filter: brightness(1.22); }
 .t-accel {
   width: calc(var(--t-unit) * .84); height: calc(var(--t-unit) * .84);
-  font-size: calc(var(--t-unit) * .112); background: linear-gradient(180deg, #7bf59a, #1fa851);
+  font-size: calc(var(--t-unit) * .112); --accent:#54ffbf;
 }
 .t-brake {
   width: calc(var(--t-unit) * .6); height: calc(var(--t-unit) * .6);
-  font-size: calc(var(--t-unit) * .086); background: linear-gradient(180deg, #ff9a9a, #cf2f38);
+  font-size: calc(var(--t-unit) * .086); --accent:#ff667b;
 }
 
 /* --- nitro: top-right on a phone, moved into thumb reach on bigger screens --- */
@@ -332,7 +332,7 @@ body[data-tod="dusk"] #hint {
   position: absolute; right: var(--t-inset); top: var(--t-inset); pointer-events: auto;
   width: calc(var(--t-unit) * .57); height: calc(var(--t-unit) * .57);
   border-radius: 50%; border: none;
-  background: linear-gradient(180deg, #a6efff, #1565ff); color: #04121f;
+  --accent:#61cdff;
   font-weight: 900; font-size: calc(var(--t-unit) * .086); letter-spacing: 1px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, .45), 0 0 22px rgba(34, 140, 255, .45);
   transition: transform .05s, filter .05s;
@@ -363,7 +363,6 @@ body.touch-device #radar {
   width: 112px; height: 112px;
 }
 body.touch-device #radar canvas { width: 112px !important; height: 112px !important; }
-body.touch-device #p1-speed { right: auto; left: calc(var(--t-inset, 18px) + 292px); bottom: 18px; }
 body.touch-device #race-info { left: 12px; top: 10px; }
 
 /* --- tablet and up: bigger controls, nitro and toggles pulled into thumb reach --- */
@@ -382,20 +381,17 @@ body.touch-device #race-info { left: 12px; top: 10px; }
   }
   body.touch-device #radar { left: calc(var(--t-inset) + var(--t-unit) + 24px); width: 140px; height: 140px; }
   body.touch-device #radar canvas { width: 140px !important; height: 140px !important; }
-  body.touch-device #p1-speed { left: calc(var(--t-inset) + var(--t-unit) + 180px); }
 }
 
 /* --- large tablets: more again, and keep the HUD out of the controls --- */
 @media (min-width: 1180px) and (pointer: coarse) {
   body.touch-device, #touch-ui { --t-unit: 240px; --t-inset: 40px; }
-  body.touch-device #p1-speed { left: 50%; transform: translateX(-50%); }
 }
 
 /* --- short landscape phones: shrink so the wheel doesn't eat the screen --- */
 @media (max-height: 420px) and (pointer: coarse) {
   body.touch-device, #touch-ui { --t-unit: 124px; --t-inset: 12px; }
   body.touch-device #radar { display: none; }
-  body.touch-device #p1-speed { left: auto; right: calc(var(--t-unit) * 1.6 + 8px); bottom: 12px; padding: 8px 10px; gap: 4px; }
   body.touch-device .speedbox .val { font-size: 32px; min-width: 54px; }
   body.touch-device .speedbox .unit { font-size: 12px; letter-spacing: 1px; }
 }
@@ -819,46 +815,48 @@ body.menu-open #fps-meter {display:none}
   .bay-split small {margin:0}
 }
 
-/* Prism Bay tachometer. The original text, shift prompt and NOS meter stay live. */
-#hud.free-drive #p1-speed {
+/* Shared Prism Bay tachometer for every race mode. The original text, shift prompt and NOS meter stay live. */
+#hud .speedbox {
   --dial:clamp(134px,22vh,210px);
   width:var(--dial);height:var(--dial);box-sizing:border-box;display:grid;
   padding:0;place-items:center;border:0;border-radius:50%;gap:0;
   background:radial-gradient(circle,#040e1bf7 20%,#071525df 61%,#07142477 70%,transparent 71%);
   box-shadow:none;backdrop-filter:none;font-size:var(--dial);
 }
-#hud.free-drive #p1-speed::before,#hud.free-drive #p1-speed::after {
+#hud .speedbox::before,#hud .speedbox::after {
   content:"";position:absolute;inset:0;border-radius:50%;
   background:conic-gradient(from 228deg,#48f9ef 0deg,#57c4ff 166deg,#ffbb58 212deg,#ff365b 236deg 264deg,transparent 264deg);
   mask:radial-gradient(circle,transparent 57%,black 58% 63%,transparent 64%),
     repeating-conic-gradient(from 228deg,black 0deg 3deg,transparent 3deg 4deg);
   mask-composite:intersect;
 }
-#hud.free-drive #p1-speed::before{opacity:.29}
-#hud.free-drive #p1-speed::after{
+#hud .speedbox::before{opacity:.29}
+#hud .speedbox::after{
   mask-image:radial-gradient(circle,transparent 57%,black 58% 64%,transparent 65%),
     repeating-conic-gradient(from 228deg,black 0deg 3deg,transparent 3deg 4deg),
     conic-gradient(from 228deg,black var(--rev,0deg),transparent 0);
 }
-#hud.free-drive #p1-speed .tag{
-  position:absolute;inset:0;font-size:0;color:transparent;transform:rotate(calc(-132deg + var(--rev,0deg)));
+#hud .speedbox .tag{
+  position:absolute;inset:0;font-size:0;display:grid;place-items:center;padding-bottom:44%;
 }
-#hud.free-drive #p1-speed .tag::before{
+#hud .speedbox .tag::before{
   content:"";position:absolute;top:2%;left:49%;width:2%;height:15%;background:white;box-shadow:0 0 6px aqua;
+  transform-origin:50% 320%; /* 2% + 3.2 * 15% puts the pivot at the dial centre. */
+  transform:rotate(calc(-132deg + var(--rev,0deg)));
 }
-#hud.free-drive #p1-speed .val,#hud.free-drive #p1-speed .gear,#hud.free-drive #p1-speed .unit {
+#hud .speedbox .val,#hud .speedbox .gear,#hud .speedbox .unit {
   position:absolute;text-align:center;min-width:0;line-height:1;margin:0;
 }
-#hud.free-drive #p1-speed .val{top:32%;font-size:.275em;letter-spacing:-.04em;font-style:italic}
-#hud.free-drive #p1-speed .unit{top:62%;font-size:.058em;letter-spacing:.18em}
-#hud.free-drive #p1-speed .gear{top:72%;font-size:.085em;padding:.18em .48em;box-shadow:none;border-radius:4px}
-#hud.free-drive #p1-speed .nos{bottom:9%;width:40%;left:30%;height:3%;border-radius:8px}
-#hud.free-drive #p1-speed .shift{top:-18px;right:0}
-body.touch-device #hud.free-drive #p1-speed{--dial:clamp(88px,23vh,122px);bottom:6px}
-@media(max-width:950px){#hud.free-drive #hint{display:none}}
-
-.bay-scale{display:none}
-#hud.free-drive .bay-scale{display:block;position:absolute;inset:0;width:100%;height:100%;color:#bdccde}
+#hud .speedbox .val{top:32%;font-size:.275em;letter-spacing:-.04em;font-style:italic}
+#hud .speedbox .unit{top:61%;font-size:max(8px,.058em);letter-spacing:.18em}
+#hud .speedbox .gear{top:71%;font-size:max(10px,.085em);padding:.18em .48em;box-shadow:none;border-radius:4px}
+#hud .speedbox .nos{bottom:7%;width:40%;left:30%;height:3%;border-radius:8px}
+#hud .speedbox .shift{top:-18px;right:0}
+#hud:not(.coop) #p2-speed{display:none}
+#hud.coop .speedbox .tag{font-size:calc(var(--dial) * .06)}
+#hud.coop .bay-scale .rpm-label{display:none}
+#hud .bay-scale{position:absolute;inset:0;width:100%;height:100%;color:#bdccde}
+@media(max-width:1200px){#hint{display:none}}
 
 /* Thumb zones for phones and tablets */
 #touch-ui {
@@ -870,44 +868,71 @@ body.touch-device #hud.free-drive #p1-speed{--dial:clamp(88px,23vh,122px);bottom
 .arrow-mode .t-arrows {display:flex}
 .t-arrows .t-btn {
   width:calc(var(--t-unit)*.62);height:calc(var(--t-unit)*.7);
-  background:linear-gradient(#164259e0,#091729eb);color:#82faff;
+  --accent:#66edff;
   border:2px solid #47e8ffa1;border-radius:24%;font-size:calc(var(--t-unit)*.24)
 }
-.t-arrows .held {background:#158097;color:white}
+.t-right svg {transform:scaleX(-1)}
 #touch-ui .t-nitro,.t-drift {
   position:absolute;top:auto;bottom:calc(var(--base) + var(--t-unit)*.84 + 9px);
   height:clamp(46px,calc(var(--t-unit)*.41),78px);width:calc(var(--t-unit)*.72);border-radius:18px;
   font-size:clamp(12px,calc(var(--t-unit)*.083),17px);pointer-events:auto
 }
 #touch-ui .t-nitro {right:var(--edge)}
-.t-drift {right:calc(var(--edge) + var(--t-unit)*.8);background:linear-gradient(#ffe798,#ffa72e)}
-#touch-ui .t-toggles {
-  flex-direction:row;top:max(61px,calc(env(safe-area-inset-top) + 52px));
-  right:var(--edge);bottom:auto;gap:5px
+.t-drift {right:calc(var(--edge) + var(--t-unit)*.8);--accent:#ffc661}
+/* Touch race toolbar. Keep the menu's own fullscreen button independent. */
+body.touch-device {
+  --action-w:44px;
+  --action-gap:5px;
+  --action-top:max(10px,env(safe-area-inset-top));
 }
-.t-toggles .t-mini {min-width:54px;min-height:42px;font-size:clamp(11px,1.5vw,15px);padding:5px 8px}
-body.touch-device #game-actions {right:max(var(--t-inset),env(safe-area-inset-right))}
+body.touch-device > #game-actions {
+  top:var(--action-top);right:max(var(--t-inset),env(safe-area-inset-right));gap:var(--action-gap);
+}
+body.touch-device > #game-actions button {width:var(--action-w);height:44px;padding:0}
+#touch-ui .t-toggles {
+  flex-direction:row;top:var(--action-top);bottom:auto;gap:var(--action-gap);
+  right:calc(var(--edge) + 2 * (var(--action-w) + var(--action-gap)));
+}
+.t-toggles .t-mini {min-width:54px;height:44px;padding:5px 8px;white-space:nowrap}
+@media (min-width:950px) {
+  body.touch-device {--action-w:154px}
+}
+@media (max-width:949px) {
+  body.touch-device > #game-actions button {font-size:0;display:grid;place-items:center}
+  body.touch-device > #game-actions button::before {content:"";width:16px;height:18px}
+  body.touch-device > #game-actions #pause-button::before {
+    background:linear-gradient(90deg,currentColor 33%,transparent 33% 67%,currentColor 67%);
+  }
+  body.touch-device > #game-actions #fullscreen-button::before {
+    width:15px;height:15px;border:2px solid;border-radius:2px;
+    mask:linear-gradient(90deg,#000 32%,transparent 32% 68%,#000 68%),
+         linear-gradient(#000 32%,transparent 32% 68%,#000 68%);
+    mask-composite:intersect;
+  }
+  body.touch-device > #game-actions #fullscreen-button[aria-pressed=true]::before {
+    border-color:var(--neon-cyan);width:11px;height:11px;
+  }
+}
+@media (max-width:640px) {
+  body.touch-device {--action-gap:3px}
+  #touch-ui .t-toggles .t-mini {min-width:44px;font-size:10px;padding:3px;letter-spacing:0}
+}
+@media (max-width:535px) {
+  body.touch-device #hud #race-info {top:calc(var(--action-top) + 48px)}
+  body.touch-device #hud #p1-speed {top:calc(var(--action-top) + 132px)}
+}
 body.touch-device #fps-meter:not([hidden]):not(:empty) {top:110px}
-body.touch-device #p1-speed,body.touch-device #hud.free-drive #p1-speed {left:50%;right:auto;transform:translateX(-50%)}
 body.touch-device #radar {left:calc(max(var(--t-inset),env(safe-area-inset-left)) + var(--t-unit)*1.24 + 20px)}
-@media (max-width:1050px) {
+@media (max-width:1200px) {
   body.touch-device #race-info {display:grid;grid-template-columns:auto auto;gap:3px;left:max(8px,env(safe-area-inset-left))}
   body.touch-device #race-info .pill {font-size:12px;min-width:0;padding:5px 7px;gap:4px}
   body.touch-device #race-info .pill b {font-size:14px}
 }
 @media (max-height:350px) {
   body.touch-device,#touch-ui {--t-unit:110px;--t-inset:8px}
-  .t-toggles .t-mini {min-height:38px}
-  body.touch-device #p1-speed {scale:.8;transform-origin:0 100%}
 }
-body.touch-device #hud.free-drive #p1-speed {
-  left:max(12px,env(safe-area-inset-left));top:54px;bottom:auto;transform:none;
-}
+
 @media (min-width:740px) and (orientation:landscape) {
-  body.touch-device #hud.free-drive #p1-speed {
-    left:auto;right:calc(max(var(--t-inset),env(safe-area-inset-right)) + var(--t-unit)*1.64 + 12px);
-    top:auto;bottom:max(8px,env(safe-area-inset-bottom))
-  }
   body.touch-device #radar {display:block;width:clamp(78px,18vh,120px);height:clamp(78px,18vh,120px)}
   body.touch-device #radar canvas {width:100%!important;height:100%!important}
 }
@@ -917,11 +942,67 @@ body.touch-device #hud.free-drive #p1-speed {
 .t-arrows .t-btn { width: calc(var(--t-unit) * .74); height: calc(var(--t-unit) * .78); font-size: calc(var(--t-unit) * .3); }
 .t-pedals .t-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
 .t-pedals .t-brake { width: calc(var(--t-unit) * .72); height: calc(var(--t-unit) * .72); }
-.t-pedals b { font-size: calc(var(--t-unit) * .28); line-height: 1; }
+
 .t-pedals i { font-size: max(10px, calc(var(--t-unit) * .085)); font-style: normal; line-height: 1; }
 #touch-ui .t-nitro { width: calc(var(--t-unit) * .84); }
 #touch-ui .t-drift { width: calc(var(--t-unit) * .72); right: calc(var(--edge) + var(--t-unit) * .92); padding: 0; letter-spacing: 0; font-size: clamp(10px, calc(var(--t-unit) * .083), 13px); }
 body.touch-device:has(.arrow-mode) #radar { left: calc(var(--t-inset) + var(--t-unit) * 1.48 + 24px); }
-/* Button layout: speed dial sits between the radar and the brake pedal. */
-body.touch-device:has(.arrow-mode) #p1-speed,
-body.touch-device:has(.arrow-mode) #hud.free-drive #p1-speed { left: calc(50% + 34px); right: auto; transform: translateX(-50%); }
+
+/* On narrow tablets the minimap fits above the steering controls. */
+@media (min-width:740px) and (max-width:1240px) and (min-height:421px) and (orientation:landscape) {
+  body.touch-device #hud #radar {
+    left:max(var(--t-inset),env(safe-area-inset-left));
+    bottom:calc(max(var(--t-inset),env(safe-area-inset-bottom)) + var(--t-unit) + 10px);
+  }
+}
+/* Reserve the middle gap for the dial, clear of the pedals and radar. */
+body.touch-device #hud #p1-speed {
+  --dial:clamp(98px,min(25vh,100vw - 3.28 * var(--t-unit) - 2 * var(--t-inset) - 16px),144px);
+  bottom:max(8px,env(safe-area-inset-bottom));left:50%;right:auto;transform:translateX(-50%);
+}
+body.touch-device #hud #p1-speed .shift{font-size:13px;padding:3px 6px;top:-19px;right:50%;translate:50% 0;white-space:nowrap}
+@media(orientation:portrait), (max-width:550px) {
+  body.touch-device #hud #p1-speed{--dial:98px;bottom:auto;left:max(10px,env(safe-area-inset-left));top:92px;transform:none}
+}
+
+/* Touch HUD: tinted glass, engraved pedal grips and a lit contact edge. */
+#touch-ui :is(.t-btn,.t-nitro) {
+  --rim:color-mix(in srgb,var(--accent) 63%,#16273d);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:clamp(2px,.6vh,6px);isolation:isolate;overflow:hidden;
+  color:var(--accent);border:1.5px solid var(--rim);border-radius:calc(var(--t-unit)*.14);
+  background:linear-gradient(155deg,#ffffff14,transparent 48%),
+    linear-gradient(0deg,color-mix(in srgb,var(--accent) 21%,transparent),transparent 78%),#051123db;
+  box-shadow:inset 0 0 0 3px #061021b8,inset 0 5px 0 #ffffff19,0 3px 8px #02081866;
+  transition:transform 70ms ease-out,background-color 70ms,border-color 70ms;
+}
+#touch-ui :is(.t-arrows,.t-pedals) .t-btn {position:relative}
+#touch-ui :is(.t-btn,.t-nitro) > * {pointer-events:none}
+#touch-ui svg {width:43%;height:43%;fill:currentColor;filter:drop-shadow(0 0 5px color-mix(in srgb,var(--accent) 35%,transparent))}
+#touch-ui .t-arrows svg {width:46%;height:48%}
+#touch-ui .t-accel {border-radius:38% 18% 18% 18%}
+#touch-ui .t-brake {border-radius:18% 34% 18% 18%}
+#touch-ui :is(.t-accel,.t-brake,.t-left,.t-right)::after {
+  content:"";position:absolute;bottom:6%;width:32%;height:2px;border-radius:2px;
+  background:currentColor;box-shadow:0 0 6px currentColor;pointer-events:none;
+}
+#touch-ui :is(.t-drift,.t-nitro) {border-radius:calc(var(--t-unit)*.095);gap:1px;padding:0}
+#touch-ui :is(.t-nitro,.t-drift) svg {height:48%}
+#touch-ui :is(.t-pedals i,.t-nitro span,.t-drift span) {
+  font:900 clamp(10px,calc(var(--t-unit)*.085),16px)/1.1 "Segoe UI",sans-serif;
+  letter-spacing:.1em;color:#f5fbff;
+}
+#touch-ui .t-drift span {font-size:clamp(9px,calc(var(--t-unit)*.075),14px);letter-spacing:.02em}
+#touch-ui :is(.t-btn,.t-nitro).held {
+  background-color:var(--accent);color:#041021;transform:scale(.95);filter:none;
+  border-color:white;box-shadow:inset 0 0 0 3px #ffffff66,0 0 14px var(--rim)
+}
+#touch-ui .held :is(span,i){color:#041021}
+body.touch-device > #game-actions :where(button),#touch-ui .t-mini {
+  background:#061326df;color:#e4f5ff;border:1px solid #92cfee78;border-radius:10px;
+  font:800 clamp(11px,1.35vw,13px)/1 "Segoe UI",sans-serif;letter-spacing:.045em;
+  box-shadow:inset 0 1px 0 #ffffff1c,0 2px 6px #06102344;
+}
+#touch-ui .t-mini:is(.on,.manual,.held),body.touch-device #game-actions button:active {
+  border-color:#4cecff;background:#09394eef;color:#83faff;
+}

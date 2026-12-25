@@ -142,11 +142,11 @@ export class TouchControls {
       </div>
 
       <div class="t-arrows">
-        <button class="t-btn t-left" data-btn="left" aria-label="Steer left">◀&#xFE0E;</button>
-        <button class="t-btn t-right" data-btn="right" aria-label="Steer right">▶&#xFE0E;</button>
+        <button class="t-btn t-left" data-btn="left" aria-label="Steer left"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M26 4 10 20l16 16h9L19 20 35 4Z"/><path opacity=".42" d="M14 5 0 20l14 15h5L5 20 19 5Z"/></svg></button>
+        <button class="t-btn t-right" data-btn="right" aria-label="Steer right"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M26 4 10 20l16 16h9L19 20 35 4Z"/><path opacity=".42" d="M14 5 0 20l14 15h5L5 20 19 5Z"/></svg></button>
       </div>
-      <button class="t-btn t-drift" data-btn="handbrake">HANDBRAKE</button>
-      <button class="t-nitro" data-btn="nos"><span>NITRO</span></button>
+      <button class="t-btn t-drift" data-btn="handbrake"><svg viewBox="0 0 40 40" aria-hidden="true"><g transform="rotate(-12 20 14)"><path fill-rule="evenodd" d="M7 11l4-8h18l4 8 4 4v9h-6v-3H9v3H3v-9Zm4 0h18l-2-5H13Zm-4 4v3h6v-3Zm20 0v3h6v-3Z"/></g><path d="M9 28q10 2 1 6l-4 3m23-12q-9 4 0 7l5 4" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg><span>HANDBRAKE</span></button>
+      <button class="t-nitro" data-btn="nos"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M21 1h12L22 16h11L10 39l6-17H6Z"/><path d="M4 9h10l-2 3H4zm22 19h10v3H23Z" opacity=".55"/></svg><span>NITRO</span></button>
 
       <div class="t-toggles">
         <button class="t-mini t-tilt" data-btn="tilt">TILT</button>
@@ -156,8 +156,8 @@ export class TouchControls {
       </div>
 
       <div class="t-pedals">
-        <button class="t-btn t-brake" data-btn="brake" aria-label="Brake and reverse"><b>▼&#xFE0E;</b><i>BRAKE</i></button>
-        <button class="t-btn t-accel" data-btn="throttle" aria-label="Accelerate"><b>▲&#xFE0E;</b><i>GAS</i></button>
+        <button class="t-btn t-brake" data-btn="brake" aria-label="Brake and reverse"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M6 7h28l4 5-3 19H5L2 12Zm3 5-1 3h24l-1-3Zm0 6v3h22v-3Zm1 6v3h20v-3Z" fill-rule="evenodd"/></svg><i>BRAKE</i></button>
+        <button class="t-btn t-accel" data-btn="throttle" aria-label="Accelerate"><svg viewBox="0 0 40 40" aria-hidden="true"><path fill-rule="evenodd" d="M15 2h15l3 4-6 29-3 3H8L6 34l6-29Zm1 5-1 3h13l1-3Zm-1 6-1 3h13l1-3Zm-1 6-1 3h13l1-3Zm-1 6-1 3h13l1-3Zm-1 6-1 3h13l1-3Z"/></svg><i>GAS</i></button>
       </div>`;
 
     this._dial = root.querySelector('.t-wheel-dial');

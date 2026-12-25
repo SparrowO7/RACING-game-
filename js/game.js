@@ -173,6 +173,9 @@ export class Game {
       driftText: document.getElementById('drift-text'),
     };
 
+    // Use the same scale artwork, but each car drives its own needle.
+    this.dom.p2box.prepend(this.dom.p1box.querySelector('.bay-scale').cloneNode(true));
+
     // On a touch device the on-screen controls become player 1's input. They implement
     // the same controller interface, so nothing downstream changes.
     this.hapticsOn = true;
@@ -1001,10 +1004,7 @@ export class Game {
   _updateHud() {
     const p1 = this.players[0];
     if (p1) {
-      if(this.track?.free){
-        const rev=Math.min(1,p1.car.rpm/8000);
-        this.dom.p1box.style.setProperty('--rev',Math.round(rev*264)+'deg');
-      }
+      setRev(this.dom.p1box, p1.car.rpm);
       setReadout(this.dom.p1speed, Math.round(p1.car.speedKmh));
       setReadout(this.dom.p1gear, 'G' + (p1.car.gear + 1) + (p1.control?.autoShift !== false ? ' A' : ' M'));
       this._shiftPrompt(this.dom.p1shift, p1.car, p1.control);
@@ -1013,6 +1013,7 @@ export class Game {
     }
     if (this.mode === 'coop' && this.players[1]) {
       const p2 = this.players[1];
+      setRev(this.dom.p2box, p2.car.rpm);
       setReadout(this.dom.p2speed, Math.round(p2.car.speedKmh));
       setReadout(this.dom.p2gear, 'G' + (p2.car.gear + 1) + (p2.control?.autoShift !== false ? ' A' : ' M'));
       this._shiftPrompt(this.dom.p2shift, p2.car, p2.control);
@@ -1418,6 +1419,11 @@ export class Game {
       renderPlayer(this.players[0]);
     }
   }
+}
+
+function setRev(box, rpm) {
+  const angle = Math.round(Math.max(0, Math.min(8000, rpm || 0)) * 264 / 8000) + 'deg';
+  if (box.style.getPropertyValue('--rev') !== angle) box.style.setProperty('--rev', angle);
 }
 
 function setReadout(el, value) {
